@@ -23,6 +23,115 @@ namespace CinemaBooking.API.Data.Seeders
                     context.Database.Migrate();
                 }
 
+                // Ensure GroupSaleRequests table exists
+                try
+                {
+                    context.Database.ExecuteSqlRaw(@"
+                        IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='GroupSaleRequests' AND xtype='U')
+                        BEGIN
+                            CREATE TABLE [dbo].[GroupSaleRequests] (
+                                [Id] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                                [FullName] NVARCHAR(200) NOT NULL,
+                                [PhoneNumber] NVARCHAR(50) NOT NULL,
+                                [Email] NVARCHAR(200) NULL,
+                                [CompanyName] NVARCHAR(250) NULL,
+                                [EstimatedTickets] INT NOT NULL DEFAULT 10,
+                                [ShowtimeId] INT NULL,
+                                [CinemaId] INT NULL,
+                                [MovieTitle] NVARCHAR(300) NULL,
+                                [Notes] NVARCHAR(1000) NULL,
+                                [Status] NVARCHAR(50) NOT NULL DEFAULT 'Pending',
+                                [QuotedPrice] DECIMAL(18,2) NULL,
+                                [DepositAmount] DECIMAL(18,2) NULL,
+                                [StaffNotes] NVARCHAR(1000) NULL,
+                                [AssignedStaffId] INT NULL,
+                                [AssignedHallId] INT NULL,
+                                [AssignedHallIds] NVARCHAR(250) NULL,
+                                [DesiredDate] DATETIME2 NULL,
+                                [DesiredTimeSlot] NVARCHAR(100) NULL,
+                                [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                                [UpdatedAt] DATETIME2 NULL
+                            );
+                        END
+                        ELSE
+                        BEGIN
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'AssignedHallId')
+                                ALTER TABLE GroupSaleRequests ADD AssignedHallId INT NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'AssignedHallIds')
+                                ALTER TABLE GroupSaleRequests ADD AssignedHallIds NVARCHAR(250) NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'DesiredDate')
+                                ALTER TABLE GroupSaleRequests ADD DesiredDate DATETIME2 NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'DesiredTimeSlot')
+                                ALTER TABLE GroupSaleRequests ADD DesiredTimeSlot NVARCHAR(100) NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleStatus')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleStatus NVARCHAR(50) NULL DEFAULT 'None';
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleRequestedAt')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleRequestedAt DATETIME2 NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleDesiredDate')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleDesiredDate DATETIME2 NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleDesiredTimeSlot')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleDesiredTimeSlot NVARCHAR(MAX) NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleReason')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleReason NVARCHAR(MAX) NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleTargetShowtimeId')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleTargetShowtimeId INT NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleTargetHallId')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleTargetHallId INT NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleAllocatedSeatIds')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleAllocatedSeatIds NVARCHAR(MAX) NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleAllocatedSeatNames')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleAllocatedSeatNames NVARCHAR(MAX) NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleOldPrice')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleOldPrice DECIMAL(18,2) NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleNewPrice')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleNewPrice DECIMAL(18,2) NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'ReschedulePriceDifference')
+                                ALTER TABLE GroupSaleRequests ADD ReschedulePriceDifference DECIMAL(18,2) NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleReviewedByUserId')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleReviewedByUserId INT NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleReviewedAt')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleReviewedAt DATETIME2 NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleStaffNotes')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleStaffNotes NVARCHAR(MAX) NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleRejectionReason')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleRejectionReason NVARCHAR(MAX) NULL;
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('GroupSaleRequests') AND name = 'RescheduleCompletedAt')
+                                ALTER TABLE GroupSaleRequests ADD RescheduleCompletedAt DATETIME2 NULL;
+                        END
+
+                        IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='StaffShifts' AND xtype='U')
+                        BEGIN
+                            CREATE TABLE [dbo].[StaffShifts] (
+                                [ShiftId] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                                [StaffUserId] INT NOT NULL,
+                                [StaffName] NVARCHAR(200) NOT NULL,
+                                [CinemaId] INT NOT NULL,
+                                [CinemaName] NVARCHAR(250) NOT NULL,
+                                [CounterCode] NVARCHAR(50) NOT NULL DEFAULT 'POS-01',
+                                [StartTime] DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                                [EndTime] DATETIME2 NULL,
+                                [InitialCash] DECIMAL(18,2) NOT NULL DEFAULT 0,
+                                [TotalTicketsSold] INT NOT NULL DEFAULT 0,
+                                [TotalCombosSold] INT NOT NULL DEFAULT 0,
+                                [TotalCashRevenue] DECIMAL(18,2) NOT NULL DEFAULT 0,
+                                [TotalCardQrRevenue] DECIMAL(18,2) NOT NULL DEFAULT 0,
+                                [TotalRevenue] DECIMAL(18,2) NOT NULL DEFAULT 0,
+                                [Notes] NVARCHAR(1000) NULL,
+                                [Status] NVARCHAR(50) NOT NULL DEFAULT 'Active'
+                            );
+                        END
+
+                        IF NOT EXISTS (SELECT * FROM [Roles] WHERE [RoleName] = 'Staff')
+                        BEGIN
+                            INSERT INTO [Roles] ([RoleName]) VALUES ('Staff');
+                        END
+                    ");
+                }
+                catch
+                {
+                    // Ignore if already created or permission constrained
+                }
+
                 // Fix existing reviews status to Approved and IsApproved = true
                 var legacyReviews = context.Reviews.IgnoreQueryFilters().Where(r => r.Status == "" || r.Status == null).ToList();
                 if (legacyReviews.Any())
@@ -69,7 +178,7 @@ namespace CinemaBooking.API.Data.Seeders
                 }
 
                 // 1. Seed HallTypes khớp hoàn toàn với hàm NormalizeHallType dưới PricingService
-                var hallTypesToSeed = new[] { "Phòng chiếu 2D", "VIP", "IMAX", "Phòng chiếu 3D" };
+                var hallTypesToSeed = new[] { "Phòng chiếu 2D", "Phòng Vip", "IMAX", "Phòng chiếu 3D" };
                 bool anyHallTypeAdded = false;
                 foreach (var typeName in hallTypesToSeed)
                 {
@@ -164,7 +273,8 @@ namespace CinemaBooking.API.Data.Seeders
                 }
 
                 var standardHallType = context.HallTypes.IgnoreQueryFilters().First(t => t.TypeName == "Phòng chiếu 2D");
-                var vipHallType = context.HallTypes.IgnoreQueryFilters().First(t => t.TypeName == "VIP");
+                var vipHallType = context.HallTypes.IgnoreQueryFilters().FirstOrDefault(t => t.TypeName == "Phòng Vip") 
+                                  ?? context.HallTypes.IgnoreQueryFilters().First(t => t.TypeName == "VIP");
                 var imaxHallType = context.HallTypes.IgnoreQueryFilters().First(t => t.TypeName == "IMAX");
                 var room3DType = context.HallTypes.IgnoreQueryFilters().First(t => t.TypeName == "Phòng chiếu 3D");
 
@@ -186,14 +296,14 @@ namespace CinemaBooking.API.Data.Seeders
                 // Seed SeatTypes
                 var seatTypesToSeed = new string[]
                 {
-                    "Standard",
-                    "VIP",
-                    "Sweetbox"
+                    "Ghế thường",
+                    "Ghế VIP",
+                    "Ghế đôi"
                 };
                 bool anySeatTypeAdded = false;
                 foreach (var seatTypeName in seatTypesToSeed)
                 {
-                    if (!context.SeatTypes.IgnoreQueryFilters().Any(t => t.TypeName == seatTypeName))
+                    if (!context.SeatTypes.IgnoreQueryFilters().Any(t => t.TypeName.ToLower() == seatTypeName.ToLower()))
                     {
                         context.SeatTypes.Add(new SeatType { TypeName = seatTypeName });
                         anySeatTypeAdded = true;
@@ -204,9 +314,12 @@ namespace CinemaBooking.API.Data.Seeders
                     context.SaveChanges();
                 }
 
-                var standardSeatType = context.SeatTypes.IgnoreQueryFilters().First(t => t.TypeName == "Standard");
-                var vipSeatType = context.SeatTypes.IgnoreQueryFilters().First(t => t.TypeName == "VIP");
-                var sweetboxSeatType = context.SeatTypes.IgnoreQueryFilters().First(t => t.TypeName == "Sweetbox");
+                var standardSeatType = context.SeatTypes.IgnoreQueryFilters().FirstOrDefault(t => t.TypeName.ToLower().Contains("thường"))
+                    ?? context.SeatTypes.IgnoreQueryFilters().First();
+                var vipSeatType = context.SeatTypes.IgnoreQueryFilters().FirstOrDefault(t => t.TypeName.ToLower().Contains("vip"))
+                    ?? standardSeatType;
+                var sweetboxSeatType = context.SeatTypes.IgnoreQueryFilters().FirstOrDefault(t => t.TypeName.ToLower().Contains("đôi"))
+                    ?? standardSeatType;
 
                 // Seed Seats (A to F, 1 to 6 khớp với sơ đồ ảnh đặt ghế của bạn)
                 if (!context.Seats.IgnoreQueryFilters().Any())
@@ -274,12 +387,12 @@ namespace CinemaBooking.API.Data.Seeders
                         new PricingRule { SeatType = "ALL", HallType = "ALL", DayType = "ALL", TimeSlot = "NIGHT", BasePrice = 45000m, Status = "ACTIVE", Priority = 2 },
                         
                         // Luật cộng dồn Phụ thu theo loại ghế (Surcharge)
-                        new PricingRule { SeatType = "VIP", HallType = "ALL", DayType = "ALL", TimeSlot = "ALL", BasePrice = 20000m, Status = "ACTIVE", Priority = 1 },
+                        new PricingRule { SeatType = "GHẾ VIP", HallType = "ALL", DayType = "ALL", TimeSlot = "ALL", BasePrice = 20000m, Status = "ACTIVE", Priority = 1 },
                         new PricingRule { SeatType = "GHẾ ĐÔI", HallType = "ALL", DayType = "ALL", TimeSlot = "ALL", BasePrice = 40000m, Status = "ACTIVE", Priority = 1 },
                         
                         // Luật cộng dồn Phụ thu theo loại sảnh/phòng chiếu (Surcharge)
                         new PricingRule { SeatType = "ALL", HallType = "PHÒNG CHIẾU 3D", DayType = "ALL", TimeSlot = "ALL", BasePrice = 15000m, Status = "ACTIVE", Priority = 1 },
-                        new PricingRule { SeatType = "ALL", HallType = "VIP", DayType = "ALL", TimeSlot = "ALL", BasePrice = 30000m, Status = "ACTIVE", Priority = 1 },
+                        new PricingRule { SeatType = "ALL", HallType = "PHÒNG VIP", DayType = "ALL", TimeSlot = "ALL", BasePrice = 30000m, Status = "ACTIVE", Priority = 1 },
                         new PricingRule { SeatType = "ALL", HallType = "IMAX", DayType = "ALL", TimeSlot = "ALL", BasePrice = 35000m, Status = "ACTIVE", Priority = 1 }
                     });
                     context.SaveChanges();
@@ -392,6 +505,65 @@ namespace CinemaBooking.API.Data.Seeders
                     regularUser.UserRoles.Add(new UserRole { RoleId = 2 });
 
                     context.Users.AddRange(adminUser, regularUser);
+                    context.SaveChanges();
+                }
+
+                // Ensure Staff Role & Staff Users
+                var staffRole = context.Roles.FirstOrDefault(r => r.RoleName == "Staff");
+                if (staffRole == null)
+                {
+                    staffRole = new Role { RoleName = "Staff" };
+                    context.Roles.Add(staffRole);
+                    context.SaveChanges();
+                }
+
+                var existingStaff = context.Users.Include(u => u.UserRoles).FirstOrDefault(u => u.Email == "staff@gmail.com");
+                if (existingStaff == null)
+                {
+                    var staffUser = new User
+                    {
+                        Email = "staff@gmail.com",
+                        PasswordHash = BCrypt.Net.BCrypt.HashPassword("123"),
+                        FullName = "Nhân Viên Quầy POS",
+                        PhoneNumber = "0988888888",
+                        Gender = "Female",
+                        DateOfBirth = new DateTime(1998, 10, 20),
+                        CreatedAt = DateTime.UtcNow,
+                        IsActive = true,
+                        IsEmailVerified = true
+                    };
+                    staffUser.UserRoles.Add(new UserRole { RoleId = staffRole.RoleId });
+                    context.Users.Add(staffUser);
+                    context.SaveChanges();
+                }
+                else if (!existingStaff.UserRoles.Any(ur => ur.RoleId == staffRole.RoleId))
+                {
+                    existingStaff.UserRoles.Add(new UserRole { RoleId = staffRole.RoleId });
+                    context.SaveChanges();
+                }
+
+                var existingNhanVien = context.Users.Include(u => u.UserRoles).FirstOrDefault(u => u.Email == "nhanvien@gmail.com");
+                if (existingNhanVien == null)
+                {
+                    var nhanVienUser = new User
+                    {
+                        Email = "nhanvien@gmail.com",
+                        PasswordHash = BCrypt.Net.BCrypt.HashPassword("123"),
+                        FullName = "Nguyễn Thu Ngân",
+                        PhoneNumber = "0977777777",
+                        Gender = "Female",
+                        DateOfBirth = new DateTime(1999, 5, 12),
+                        CreatedAt = DateTime.UtcNow,
+                        IsActive = true,
+                        IsEmailVerified = true
+                    };
+                    nhanVienUser.UserRoles.Add(new UserRole { RoleId = staffRole.RoleId });
+                    context.Users.Add(nhanVienUser);
+                    context.SaveChanges();
+                }
+                else if (!existingNhanVien.UserRoles.Any(ur => ur.RoleId == staffRole.RoleId))
+                {
+                    existingNhanVien.UserRoles.Add(new UserRole { RoleId = staffRole.RoleId });
                     context.SaveChanges();
                 }
 

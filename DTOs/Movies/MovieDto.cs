@@ -129,7 +129,7 @@ namespace CinemaBooking.API.DTOs.Movies
 
     public class MovieQueryParameters
     {
-        private const int MaxPageSize = 50;
+        private const int MaxPageSize = 500;
         public int PageNumber { get; set; } = 1;
 
         private int _pageSize = 10;

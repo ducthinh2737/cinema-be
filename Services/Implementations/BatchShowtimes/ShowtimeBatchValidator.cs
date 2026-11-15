@@ -25,9 +25,9 @@ namespace CinemaBooking.API.Services.Implementations.BatchShowtimes
         {
             int queryCount = 0;
 
-            if (batchDto.StartDate.Date < DateTime.UtcNow.Date.AddDays(-30))
+            if (batchDto.StartDate.Date < DateTime.UtcNow.Date)
             {
-                return (null!, null!, null!, "Ngày bắt đầu không được quá xa trong quá khứ.", queryCount);
+                return (null!, null!, null!, "Không thể tạo suất chiếu trong quá khứ. Ngày bắt đầu phải từ hôm nay trở đi.", queryCount);
             }
 
             if (batchDto.StartDate > batchDto.EndDate)

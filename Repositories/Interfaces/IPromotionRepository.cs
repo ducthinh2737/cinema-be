@@ -19,6 +19,7 @@ namespace CinemaBooking.API.Repositories.Interfaces
 
         // User Promotion
         Task<UserPromotion?> GetUserPromotionAsync(int userId, int promotionId);
+        Task<int> GetUserPromotionUsageCountAsync(int userId, int promotionId);
         Task AddUserPromotionAsync(UserPromotion userPromotion);
         Task UpdateUserPromotionAsync(UserPromotion userPromotion);
 
@@ -29,6 +30,26 @@ namespace CinemaBooking.API.Repositories.Interfaces
         Task<Showtime?> GetShowtimeByIdAsync(int showtimeId);
         Task<User?> GetUserByIdWithTierAsync(int userId);
 
+        // Statistics
+        Task<PromotionStatisticsDto> GetStatisticsAsync();
+
+        Task<bool> PromoCodeExistsAsync(string code, int? excludeId = null);
+        Task<int> GetActiveReservationsCountAsync(int promotionId, int? excludeBookingId = null);
+        Task<int> GetUserActiveReservationsCountAsync(int userId, int promotionId, int? excludeBookingId = null);
+        Task RemoveBookingPromotionsByBookingIdAsync(int bookingId);
+        Task<bool> HasBookingUsageAsync(int promotionId);
+
+        // Validation helpers for FK references
+        Task<bool> CinemaExistsAsync(int cinemaId);
+        Task<bool> MovieExistsAsync(int movieId);
+        Task<bool> ShowtimeExistsAsync(int showtimeId);
+        Task<bool> SeatTypeExistsAsync(int seatTypeId);
+        Task<bool> HallTypeExistsAsync(int hallTypeId);
+        Task<bool> MemberTierExistsAsync(int memberTierId);
+
+        Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction?> BeginTransactionAsync();
+        Task LockPromotionForUpdateAsync(int promotionId);
+        Task CancelPendingPaymentTransactionsAsync(int bookingId);
         Task<bool> SaveChangesAsync();
     }
 }

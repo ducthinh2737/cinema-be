@@ -153,6 +153,16 @@ namespace CinemaBooking.API.Repositories.Implementations
                 query = query.Where(s => s.StartTime.Date == date);
             }
 
+            if (queryParams.DateFrom.HasValue)
+            {
+                query = query.Where(s => s.StartTime >= queryParams.DateFrom.Value);
+            }
+
+            if (queryParams.DateTo.HasValue)
+            {
+                query = query.Where(s => s.StartTime <= queryParams.DateTo.Value);
+            }
+
             return query;
         }
     }

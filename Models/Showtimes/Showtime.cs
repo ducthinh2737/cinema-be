@@ -20,9 +20,11 @@ namespace CinemaBooking.API.Models.Showtimes
 
         public DateTime EndTime { get; set; }
 
-        public byte[] RowVersion { get; set; } = null!;
+        public byte[] RowVersion { get; set; } = new byte[8];
         public bool? IsPriceOverride { get; set; }
         public decimal? CustomPrice { get; set; }
+        public decimal? InitialPrice { get; set; }
+        public string? PriceSnapshot { get; set; }
         public bool IsDeleted { get; set; } = false;
         public string Status { get; set; } = "Active";
 

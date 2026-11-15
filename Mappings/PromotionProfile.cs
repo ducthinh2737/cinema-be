@@ -9,6 +9,7 @@ namespace CinemaBooking.API.Mappings
         public PromotionProfile()
         {
             CreateMap<Promotion, PromotionDto>()
+                .ForMember(dest => dest.Status, opt => opt.MapFrom(src => src.GetEffectiveStatus()))
                 .ForMember(dest => dest.PromotionConditions, opt => opt.MapFrom(src => src.PromotionConditions));
                 
             CreateMap<PromotionCreateDto, Promotion>()
@@ -17,7 +18,8 @@ namespace CinemaBooking.API.Mappings
             CreateMap<PromotionUpdateDto, Promotion>()
                 .ForMember(dest => dest.PromotionConditions, opt => opt.MapFrom(src => src.PromotionConditions));
 
-            CreateMap<PromotionCondition, PromotionConditionDto>();
+            CreateMap<PromotionCondition, PromotionConditionDto>()
+                .ForMember(dest => dest.CinemaName, opt => opt.MapFrom(src => src.Cinema != null ? src.Cinema.CinemaName : null));
             CreateMap<PromotionConditionCreateDto, PromotionCondition>();
         }
     }

@@ -16,6 +16,12 @@ namespace CinemaBooking.API.Data.Configurations
             builder.Property(p => p.DiscountValue).HasColumnType("decimal(18,2)");
             builder.Property(p => p.MaxDiscountAmount).HasColumnType("decimal(18,2)");
             builder.Property(p => p.MinimumOrderValue).HasColumnType("decimal(18,2)");
+            builder.Property(p => p.MaxDiscountPercentOfOrder).HasColumnType("decimal(18,2)");
+            builder.Property(p => p.MinimumPayableAmount).HasColumnType("decimal(18,2)");
+            builder.Property(p => p.AllowZeroPayment).HasDefaultValue(false);
+            builder.Property(p => p.ImageUrl).HasMaxLength(500);
+            builder.Property(p => p.Status).HasMaxLength(50);
+            builder.Property(p => p.MaxUsagePerUser).HasDefaultValue(1);
 
             // Global Query Filter for Soft Delete
             builder.HasQueryFilter(p => !p.IsDeleted);

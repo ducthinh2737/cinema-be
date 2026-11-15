@@ -13,7 +13,7 @@ namespace CinemaBooking.API.Data.Configurations
 
             builder.Property(c => c.Name).IsRequired().HasMaxLength(150);
             builder.Property(c => c.Description).HasMaxLength(1000);
-            builder.Property(c => c.ImageUrl).HasMaxLength(500);
+            builder.Property(c => c.ImageUrl).HasColumnType("nvarchar(max)");
             builder.Property(c => c.Price).HasColumnType("decimal(18,2)");
             builder.Property(c => c.OriginalPrice).HasColumnType("decimal(18,2)");
             builder.Property(c => c.DiscountBadge).HasMaxLength(50);

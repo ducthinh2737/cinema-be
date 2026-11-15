@@ -41,6 +41,7 @@ namespace CinemaBooking.API.Services.Implementations
     public static class BookingConstants
     {
         public const string Cancelled = "Cancelled";
+        public const string Expired = "Expired";
     }
 
     public class ShowtimeService : IShowtimeService
@@ -51,6 +52,7 @@ namespace CinemaBooking.API.Services.Implementations
         private readonly ISeatLockService _seatLockService;
         private readonly IDistributedLock _distributedLock;
         private readonly TimeProvider _timeProvider;
+        private readonly IServiceProvider? _serviceProvider;
 
         public ShowtimeService(
             CinemaDbContext context,
@@ -58,7 +60,8 @@ namespace CinemaBooking.API.Services.Implementations
             ILogger<ShowtimeService> logger,
             ISeatLockService seatLockService,
             IDistributedLock distributedLock,
-            TimeProvider? timeProvider = null)
+            TimeProvider? timeProvider = null,
+            IServiceProvider? serviceProvider = null)
         {
             _context = context ?? throw new ArgumentNullException(nameof(context));
             _mapper = mapper ?? throw new ArgumentNullException(nameof(mapper));
@@ -66,6 +69,7 @@ namespace CinemaBooking.API.Services.Implementations
             _seatLockService = seatLockService ?? throw new ArgumentNullException(nameof(seatLockService));
             _distributedLock = distributedLock ?? throw new ArgumentNullException(nameof(distributedLock));
             _timeProvider = timeProvider ?? TimeProvider.System;
+            _serviceProvider = serviceProvider;
         }
 
         #region Public Interface Query Methods
@@ -99,6 +103,16 @@ namespace CinemaBooking.API.Services.Implementations
                 var targetDate = queryParams.Date.Value.Date;
                 var nextDate = targetDate.AddDays(1);
                 query = query.Where(s => s.StartTime >= targetDate && s.StartTime < nextDate);
+            }
+
+            if (queryParams.DateFrom.HasValue)
+            {
+                query = query.Where(s => s.StartTime >= queryParams.DateFrom.Value);
+            }
+
+            if (queryParams.DateTo.HasValue)
+            {
+                query = query.Where(s => s.StartTime <= queryParams.DateTo.Value);
             }
 
             // Filter by dynamic Status using TimeProvider abstraction
@@ -251,6 +265,8 @@ namespace CinemaBooking.API.Services.Implementations
 
                     var showtime = _mapper.Map<Showtime>(createDto);
                     showtime.EndTime = endTime;
+                    var basePriceVal = await _context.Prices.Where(p => p.PriceId == createDto.PriceId).Select(p => p.Value).FirstOrDefaultAsync(cancellationToken);
+                    showtime.InitialPrice = showtime.IsPriceOverride == true && showtime.CustomPrice.HasValue ? showtime.CustomPrice.Value : (basePriceVal > 0 ? basePriceVal : 80000m);
 
                     await _context.Showtimes.AddAsync(showtime, cancellationToken);
                     await _context.SaveChangesAsync(cancellationToken);
@@ -549,7 +565,8 @@ namespace CinemaBooking.API.Services.Implementations
                                 StartTime = startTimeUtc,
                                 EndTime = endTime,
                                 IsPriceOverride = bulkDto.FlatPriceEnabled,
-                                CustomPrice = bulkDto.FlatPriceEnabled ? bulkDto.FlatPrice : null
+                                CustomPrice = bulkDto.FlatPriceEnabled ? bulkDto.FlatPrice : null,
+                                InitialPrice = bulkDto.FlatPriceEnabled && bulkDto.FlatPrice.HasValue ? bulkDto.FlatPrice.Value : price.Value
                             };
                             batchList.Add(newShowtime);
                         }
@@ -642,6 +659,7 @@ namespace CinemaBooking.API.Services.Implementations
                 StartTime = updateDto.StartTime
             };
             var movie = await ValidateAndLoadShowtimePrerequisitesAsync(createValidationDto, cancellationToken);
+            updateDto.StartTime = createValidationDto.StartTime;
             var endTime = ShowtimeSchedulingPolicy.CalculateEndTime(movie, updateDto.StartTime);
 
             var lockKeys = new List<string> { $"lock:hall:{showtime.HallId}" };
@@ -789,10 +807,32 @@ namespace CinemaBooking.API.Services.Implementations
             ShowtimeCreateDto createDto, 
             CancellationToken cancellationToken = default)
         {
-            if (createDto.StartTime <= _timeProvider.GetUtcNow().UtcDateTime)
+            var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
+            DateTime startTimeUtc;
+            if (createDto.StartTime.Kind == DateTimeKind.Utc)
+            {
+                startTimeUtc = createDto.StartTime;
+            }
+            else
+            {
+                TimeZoneInfo vnTimeZone;
+                try
+                {
+                    vnTimeZone = TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time");
+                }
+                catch
+                {
+                    vnTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh");
+                }
+                startTimeUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(createDto.StartTime, DateTimeKind.Unspecified), vnTimeZone);
+            }
+
+            if (startTimeUtc <= nowUtc)
             {
                 throw new ValidationException("Thời gian bắt đầu của suất chiếu phải ở trong tương lai.");
             }
+
+            createDto.StartTime = startTimeUtc;
 
             var movie = await _context.Movies
                 .Include(m => m.MovieFormats)
@@ -980,13 +1020,25 @@ namespace CinemaBooking.API.Services.Implementations
 
             var totalSeats = await _context.Seats.CountAsync(s => s.HallId == showtimeInfo.HallId && !s.IsDeleted, cancellationToken);
             
-            var bookedSeats = await _context.BookingSeats
-                .CountAsync(bs => bs.Booking.ShowtimeId == showtimeId && bs.Booking.BookingStatus != BookingConstants.Cancelled, cancellationToken);
+            var threshold = DateTime.UtcNow.AddMinutes(-5);
+            var bookedSeatIds = await _context.BookingSeats
+                .Where(bs => bs.Booking.ShowtimeId == showtimeId 
+                    && bs.Booking.BookingStatus != BookingConstants.Cancelled 
+                    && bs.Booking.BookingStatus != BookingConstants.Expired
+                    && (bs.Booking.BookingStatus != "Pending" || bs.Booking.CreatedAt >= threshold))
+                .Select(bs => bs.SeatId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
 
-            var lockedSeats = await _seatLockService.GetLockedSeatsAsync(showtimeId, cancellationToken);
-            var lockedCount = lockedSeats.Count;
+            var lockedSeatIds = await _seatLockService.GetLockedSeatsAsync(showtimeId, cancellationToken);
 
-            var available = Math.Max(0, totalSeats - bookedSeats - lockedCount);
+            var occupiedSeatIds = new HashSet<int>(bookedSeatIds);
+            foreach (var seatId in lockedSeatIds)
+            {
+                occupiedSeatIds.Add(seatId);
+            }
+
+            var available = Math.Max(0, totalSeats - occupiedSeatIds.Count);
             return ApiResponse.Success(available);
         }
 
@@ -1002,25 +1054,32 @@ namespace CinemaBooking.API.Services.Implementations
 
             var showtimeIds = items.Select(s => s.ShowtimeId).ToList();
 
-            // Bulk query booked seats count
-            var bookedSeatsCounts = await _context.BookingSeats
-                .Where(bs => showtimeIds.Contains(bs.Booking.ShowtimeId) && bs.Booking.BookingStatus != BookingConstants.Cancelled)
-                .GroupBy(bs => bs.Booking.ShowtimeId)
-                .Select(g => new { ShowtimeId = g.Key, Count = g.Count() })
-                .ToDictionaryAsync(x => x.ShowtimeId, x => x.Count, cancellationToken);
+            var threshold = DateTime.UtcNow.AddMinutes(-5);
+            // Bulk query booked seat IDs per showtime (excluding Cancelled, Expired, or outdated Pending)
+            var bookedSeatsData = await _context.BookingSeats
+                .Where(bs => showtimeIds.Contains(bs.Booking.ShowtimeId) 
+                    && bs.Booking.BookingStatus != BookingConstants.Cancelled 
+                    && bs.Booking.BookingStatus != BookingConstants.Expired
+                    && (bs.Booking.BookingStatus != "Pending" || bs.Booking.CreatedAt >= threshold))
+                .Select(bs => new { bs.Booking.ShowtimeId, bs.SeatId })
+                .ToListAsync(cancellationToken);
+
+            var bookedSeatsByShowtime = bookedSeatsData
+                .GroupBy(x => x.ShowtimeId)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.SeatId).Distinct().ToList());
 
             // Parallel cached seat lock checks
-            var lockedSeatsCounts = new Dictionary<int, int>();
+            var lockedSeatsByShowtime = new Dictionary<int, List<int>>();
             var lockTasks = showtimeIds.Select(async id =>
             {
                 var locked = await _seatLockService.GetLockedSeatsAsync(id, cancellationToken);
-                return new { ShowtimeId = id, Count = locked.Count };
+                return new { ShowtimeId = id, Seats = locked };
             });
 
             var lockResults = await Task.WhenAll(lockTasks);
             foreach (var res in lockResults)
             {
-                lockedSeatsCounts[res.ShowtimeId] = res.Count;
+                lockedSeatsByShowtime[res.ShowtimeId] = res.Seats;
             }
 
             // Bulk query total seats count for halls in this batch
@@ -1040,14 +1099,71 @@ namespace CinemaBooking.API.Services.Implementations
 
                 dto.TotalSeats = hallTotalSeats.TryGetValue(item.HallId, out var tot) ? tot : 0;
 
-                var booked = bookedSeatsCounts.TryGetValue(item.ShowtimeId, out var bCount) ? bCount : 0;
-                var locked = lockedSeatsCounts.TryGetValue(item.ShowtimeId, out var lCount) ? lCount : 0;
-                dto.AvailableSeats = Math.Max(0, dto.TotalSeats - booked - locked);
+                var occupiedSeats = new HashSet<int>();
+                if (bookedSeatsByShowtime.TryGetValue(item.ShowtimeId, out var bSeats))
+                {
+                    foreach (var sId in bSeats)
+                    {
+                        occupiedSeats.Add(sId);
+                    }
+                }
+                if (lockedSeatsByShowtime.TryGetValue(item.ShowtimeId, out var lSeats))
+                {
+                    foreach (var sId in lSeats)
+                    {
+                        occupiedSeats.Add(sId);
+                    }
+                }
+
+                dto.AvailableSeats = Math.Max(0, dto.TotalSeats - occupiedSeats.Count);
 
                 // Dynamically calculate status using constant values
                 dto.Status = item.StartTime > nowTime
                     ? ShowtimeConstants.Statuses.Upcoming
                     : (item.EndTime < nowTime ? ShowtimeConstants.Statuses.Ended : ShowtimeConstants.Statuses.NowShowing);
+
+                dto.IsEnded = item.EndTime < nowTime;
+
+                var pricingService = _serviceProvider?.GetService(typeof(IPricingService)) as IPricingService;
+                if (item.IsPriceOverride == true && item.CustomPrice.HasValue && item.CustomPrice.Value > 0)
+                {
+                    dto.PriceValue = item.CustomPrice.Value;
+                }
+                else if (dto.IsEnded && item.InitialPrice.HasValue && item.InitialPrice.Value > 0)
+                {
+                    dto.PriceValue = item.InitialPrice.Value;
+                }
+                else if (pricingService != null)
+                {
+                    try
+                    {
+                        var compRes = await pricingService.ComputePriceAsync(new PricingComputeRequestDto
+                        {
+                            ShowtimeId = item.ShowtimeId,
+                            SeatType = "STANDARD"
+                        }, cancellationToken);
+
+                        if (compRes != null && compRes.IsSuccess && compRes.Data.FinalPrice > 0)
+                        {
+                            dto.PriceValue = compRes.Data.FinalPrice;
+                        }
+                        else
+                        {
+                            dto.PriceValue = item.InitialPrice ?? (item.Price != null ? item.Price.Value : 80000m);
+                        }
+                    }
+                    catch
+                    {
+                        dto.PriceValue = item.InitialPrice ?? (item.Price != null ? item.Price.Value : 80000m);
+                    }
+                }
+                else
+                {
+                    dto.PriceValue = item.InitialPrice ?? (item.Price != null ? item.Price.Value : 80000m);
+                }
+
+                dto.InitialPrice = item.InitialPrice ?? dto.PriceValue;
+                dto.PriceSnapshot = item.PriceSnapshot;
 
                 dtos.Add(dto);
             }

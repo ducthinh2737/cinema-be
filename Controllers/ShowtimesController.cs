@@ -7,7 +7,9 @@ using Microsoft.EntityFrameworkCore;
 using AutoMapper;
 using CinemaBooking.API.Data;
 using CinemaBooking.API.DTOs.Showtimes;
+using CinemaBooking.API.Models.Bookings;
 using CinemaBooking.API.Services.Interfaces;
+using CinemaBooking.API.Services.Implementations;
 
 namespace CinemaBooking.API.Controllers
 {
@@ -138,21 +140,37 @@ namespace CinemaBooking.API.Controllers
                     .Where(s => s.HallId == showtime.HallId && !s.IsDeleted)
                     .ToListAsync();
 
-                var bookedSeatIds = await _context.BookingSeats
+                // Lấy các vé đã đặt thành công (Confirmed, Paid, CheckedIn) để bảo toàn chính xác giá trên hóa đơn gốc
+                var bookedBookingSeats = await _context.BookingSeats
+                    .Include(bs => bs.Booking)
                     .Where(bs => bs.Booking.ShowtimeId == id && (bs.Booking.BookingStatus == "Confirmed" || bs.Booking.BookingStatus == "Paid" || bs.Booking.BookingStatus == "CheckedIn"))
-                    .Select(bs => bs.SeatId)
+                    .OrderByDescending(bs => bs.Booking.CreatedAt)
                     .ToListAsync();
 
+                var bookedSeatMap = bookedBookingSeats
+                    .GroupBy(bs => bs.SeatId)
+                    .ToDictionary(g => g.Key, g => g.First());
+
+                var now = DateTime.UtcNow;
+                var holdThreshold = now.AddMinutes(-10);
                 var pendingBookingSeats = await _context.BookingSeats
                     .Include(bs => bs.Booking)
-                    .Where(bs => bs.Booking.ShowtimeId == id && bs.Booking.BookingStatus == "Pending")
+                    .Where(bs => bs.Booking.ShowtimeId == id && 
+                                 bs.Booking.BookingStatus == "Pending" && 
+                                 (bs.Booking.ExpiresAt != null ? bs.Booking.ExpiresAt > now : bs.Booking.CreatedAt >= holdThreshold))
+                    .OrderByDescending(bs => bs.Booking.CreatedAt)
                     .ToListAsync();
 
-                var pendingSeatIds = pendingBookingSeats.Select(ps => ps.SeatId).ToList();
+                var pendingSeatMap = pendingBookingSeats
+                    .GroupBy(ps => ps.SeatId)
+                    .ToDictionary(g => g.Key, g => g.First());
 
                 var lockedSeatIds = await _seatLockService.GetLockedSeatsAsync(id);
 
                 var pricingService = HttpContext.RequestServices.GetService(typeof(IPricingService)) as IPricingService;
+
+                // Cache giá tính cho các loại ghế trống để tối ưu hiệu năng
+                var calculatedSeatTypePrices = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
 
                 var result = new List<object>();
                 foreach (var seat in seats)
@@ -165,11 +183,11 @@ namespace CinemaBooking.API.Controllers
                     }
 
                     string status = "Available";
-                    if (bookedSeatIds.Contains(seat.SeatId))
+                    if (bookedSeatMap.ContainsKey(seat.SeatId))
                     {
                         status = "Booked";
                     }
-                    else if (pendingSeatIds.Contains(seat.SeatId))
+                    else if (pendingSeatMap.ContainsKey(seat.SeatId))
                     {
                         status = "Locked";
                     }
@@ -180,39 +198,77 @@ namespace CinemaBooking.API.Controllers
 
                     string? lockedBy = null;
                     string? lockedBySession = null;
+                    long lockVersion = 0;
+                    DateTime? seatExpiresAt = null;
                     if (status == "Locked")
                     {
-                        var pendingSeat = pendingBookingSeats.FirstOrDefault(ps => ps.SeatId == seat.SeatId);
-                        if (pendingSeat != null)
+                        var lockInfo = await _seatLockService.GetSeatLockInfoAsync(id, seat.SeatId);
+                        if (lockInfo != null)
                         {
-                            lockedBy = pendingSeat.Booking.UserId.ToString();
-                            lockedBySession = "";
+                            lockedBy = lockInfo.UserId;
+                            lockedBySession = lockInfo.SessionId;
+                            lockVersion = lockInfo.LockVersion;
+                            seatExpiresAt = lockInfo.ExpiredAt;
                         }
-                        else
+                        else if (pendingSeatMap.TryGetValue(seat.SeatId, out var pendingSeatRecord))
                         {
-                            var lockInfo = await _seatLockService.GetSeatLockInfoAsync(id, seat.SeatId);
-                            if (lockInfo != null)
-                            {
-                                lockedBy = lockInfo.UserId;
-                                lockedBySession = lockInfo.SessionId;
-                            }
+                            lockedBy = pendingSeatRecord.Booking.UserId.ToString();
+                            lockedBySession = $"booking:{pendingSeatRecord.BookingId}";
+                            lockVersion = pendingSeatRecord.Booking.CreatedAt.Ticks;
+                            seatExpiresAt = pendingSeatRecord.Booking.ExpiresAt;
                         }
                     }
 
                     decimal seatPrice = 0;
-                    if (pricingService != null)
+                    BookingSeat? bookedSeat = null;
+                    if (status == "Booked" && bookedSeatMap.TryGetValue(seat.SeatId, out bookedSeat) && bookedSeat.UnitPrice > 0)
                     {
-                        var computeReq = new PricingComputeRequestDto
+                        // Giữ nguyên giá vé gốc đã đặt trong hóa đơn của khách hàng,
+                        // Admin tạo quy tắc giá vé mới sẽ KHÔNG được sửa tiền vào hóa đơn đã đặt.
+                        seatPrice = bookedSeat.UnitPrice;
+                    }
+                    else if (status == "Locked" && pendingSeatMap.TryGetValue(seat.SeatId, out var pendingSeat) && pendingSeat.UnitPrice > 0)
+                    {
+                        // Giữ nguyên giá vé trong phiên khách đang chờ thanh toán
+                        seatPrice = pendingSeat.UnitPrice;
+                    }
+                    else
+                    {
+                        // Đối với người đặt vé sau (ghế còn trống), tính giá theo quy tắc giá vé mới nhất của rạp
+                        string seatTypeName = seat.SeatType?.TypeName ?? "Ghế thường";
+                        if (!calculatedSeatTypePrices.TryGetValue(seatTypeName, out seatPrice))
                         {
-                            SeatType = seat.SeatType?.TypeName ?? "STANDARD",
-                            HallId = showtime.HallId,
-                            MovieId = showtime.MovieId,
-                            ShowtimeId = showtime.ShowtimeId
-                        };
-                        var computeRes = await pricingService.ComputePriceAsync(computeReq);
-                        if (computeRes != null && computeRes.IsSuccess)
-                        {
-                            seatPrice = computeRes.Data.FinalPrice;
+                            if (pricingService != null)
+                            {
+                                var computeReq = new PricingComputeRequestDto
+                                {
+                                    SeatType = seatTypeName,
+                                    SeatTypeId = seat.SeatTypeId,
+                                    HallId = showtime.HallId,
+                                    MovieId = showtime.MovieId,
+                                    ShowtimeId = showtime.ShowtimeId
+                                };
+                                var computeRes = await pricingService.ComputePriceAsync(computeReq);
+                                if (computeRes != null && computeRes.IsSuccess)
+                                {
+                                    seatPrice = computeRes.Data.FinalPrice;
+                                }
+                            }
+
+                            if (seatPrice == 0)
+                            {
+                                seatPrice = showtime.InitialPrice ?? (showtime.IsPriceOverride == true && showtime.CustomPrice.HasValue ? showtime.CustomPrice.Value : (showtime.Price?.Value ?? 80000m));
+                            }
+
+                            // Đối với ghế đôi: 1 ghế đôi gồm 2 vị trí ngồi vật lý (2 ghế trong DB),
+                            // giá tính bởi Pricing Engine là trọn gói cho cả cặp ghế đôi.
+                            // Chia 2 cho từng ghế vật lý để khi khách chọn cả cặp, tổng tiền bằng đúng giá 1 ghế đôi.
+                            if (PricingService.IsCoupleSeat(seatTypeName))
+                            {
+                                seatPrice = seatPrice / 2m;
+                            }
+
+                            calculatedSeatTypePrices[seatTypeName] = seatPrice;
                         }
                     }
 
@@ -222,11 +278,17 @@ namespace CinemaBooking.API.Controllers
                         hallId = seat.HallId,
                         rowName = rowName,
                         seatNumber = seatNumber,
-                        seatTypeName = seat.SeatType?.TypeName ?? "Standard",
+                        seatCode = seat.SeatCode,
+                        seatTypeName = seat.SeatType?.TypeName ?? "Ghế thường",
                         status = status,
                         lockedBy = lockedBy,
                         lockedBySession = lockedBySession,
-                        price = seatPrice
+                        lockVersion = lockVersion,
+                        expiresAt = seatExpiresAt?.ToString("o"),
+                        price = seatPrice,
+                        bookingCode = bookedSeat?.Booking?.BookingCode ?? (pendingSeatMap.TryGetValue(seat.SeatId, out var psCode) ? psCode.Booking?.BookingCode : null),
+                        bookingId = bookedSeat?.BookingId ?? (pendingSeatMap.TryGetValue(seat.SeatId, out var psId) ? psId.BookingId : null),
+                        paidAmount = bookedSeat?.UnitPrice
                     });
                 }
 

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using AutoMapper;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using CinemaBooking.API.Data;
 using CinemaBooking.API.DTOs.Bookings;
 using CinemaBooking.API.DTOs.Combos;
@@ -15,26 +16,36 @@ using CinemaBooking.API.Models.Promotions;
 using CinemaBooking.API.Repositories.Interfaces;
 using CinemaBooking.API.Services.Interfaces;
 using CinemaBooking.API.DTOs.Common;
+using CinemaBooking.API.DTOs.Promotions;
 
 namespace CinemaBooking.API.Services.Implementations
 {
     public class ComboService : IComboService
     {
+        private static int _comboCacheVersion = 1;
         private readonly IComboRepository _comboRepository;
         private readonly CinemaDbContext _context;
         private readonly IMapper _mapper;
         private readonly IServiceProvider _serviceProvider;
+        private readonly IMemoryCache _cache;
 
         public ComboService(
             IComboRepository comboRepository, 
             CinemaDbContext context, 
             IMapper mapper, 
-            IServiceProvider serviceProvider)
+            IServiceProvider serviceProvider,
+            IMemoryCache cache)
         {
             _comboRepository = comboRepository;
             _context = context;
             _mapper = mapper;
             _serviceProvider = serviceProvider;
+            _cache = cache;
+        }
+
+        private static void InvalidateCache()
+        {
+            Interlocked.Increment(ref _comboCacheVersion);
         }
 
         #region Customer Combos
@@ -42,16 +53,34 @@ namespace CinemaBooking.API.Services.Implementations
         public async Task<ApiResponse<PagedResultDto<ComboDto>>> GetActiveCombosAsync(ComboQueryParameters queryParams)
         {
             queryParams.IsActive = true;
+
+            // Only cache standard queries without custom search terms
+            string? cacheKey = string.IsNullOrEmpty(queryParams.SearchTerm)
+                ? $"ActiveCombos_v{_comboCacheVersion}_P{queryParams.PageNumber}_S{queryParams.PageSize}_{queryParams.SortBy}_{queryParams.IsDescending}"
+                : null;
+
+            if (cacheKey != null && _cache.TryGetValue(cacheKey, out PagedResultDto<ComboDto>? cachedResult) && cachedResult != null)
+            {
+                return ApiResponse.Success(cachedResult);
+            }
+
             var (combos, totalCount) = await _comboRepository.GetPagedCombosAsync(queryParams);
             var dtos = _mapper.Map<List<ComboDto>>(combos);
 
-            return ApiResponse.Success(new PagedResultDto<ComboDto>
+            var result = new PagedResultDto<ComboDto>
             {
                 Items = dtos,
                 PageNumber = queryParams.PageNumber,
                 PageSize = queryParams.PageSize,
                 TotalCount = totalCount
-            });
+            };
+
+            if (cacheKey != null)
+            {
+                _cache.Set(cacheKey, result, TimeSpan.FromMinutes(10));
+            }
+
+            return ApiResponse.Success(result);
         }
 
         public async Task<ApiResponse<ComboDto>> GetComboByIdAsync(int id)
@@ -131,15 +160,44 @@ namespace CinemaBooking.API.Services.Implementations
                 });
             }
 
-            // 5. Recalculate TotalAmount
+            // 5. Recalculate TotalAmount & Promo Discount
             decimal seatSubtotal = booking.BookingSeats.Sum(bs => bs.UnitPrice);
-            decimal serviceFee = booking.BookingSeats.Any() ? 5000m : 0m;
+            decimal serviceFee = 0m;
             decimal promoDiscount = 0;
+            decimal combosTotal = booking.OrderCombos.Sum(oc => oc.Price * oc.Quantity);
+            decimal pointsDiscount = booking.PointsDiscountAmount ?? 0m;
 
             if (booking.PromotionId.HasValue)
             {
-                var promotion = await _context.Promotions.FindAsync(new object[] { booking.PromotionId.Value }, cancellationToken);
-                if (promotion != null)
+                var promoService = _serviceProvider.GetService(typeof(IPromotionService)) as IPromotionService;
+                var promotion = await _context.Promotions
+                    .Include(p => p.PromotionConditions)
+                    .FirstOrDefaultAsync(p => p.PromotionId == booking.PromotionId.Value, cancellationToken);
+
+                if (promotion != null && promoService != null)
+                {
+                    var validateDto = new PromotionValidateDto
+                    {
+                        PromoCode = promotion.PromoCode,
+                        BookingId = booking.BookingId,
+                        PointsDiscountAmount = booking.PointsDiscountAmount
+                    };
+                    var valRes = await promoService.ValidatePromotionAsync(validateDto);
+                    if (valRes.IsValid)
+                    {
+                        promoDiscount = valRes.DiscountAmount;
+                        booking.DiscountAmount = promoDiscount;
+                    }
+                    else
+                    {
+                        booking.PromotionId = null;
+                        booking.DiscountAmount = 0;
+                        promoDiscount = 0;
+                        var oldLinks = await _context.BookingPromotions.Where(bp => bp.BookingId == booking.BookingId).ToListAsync(cancellationToken);
+                        _context.BookingPromotions.RemoveRange(oldLinks);
+                    }
+                }
+                else if (promotion != null)
                 {
                     if (promotion.DiscountType == PromotionType.Percentage)
                     {
@@ -147,15 +205,18 @@ namespace CinemaBooking.API.Services.Implementations
                     }
                     else
                     {
-                        promoDiscount = promotion.DiscountValue;
+                        promoDiscount = Math.Min(promotion.DiscountValue, seatSubtotal);
                     }
+                    booking.DiscountAmount = promoDiscount;
                 }
             }
+            else
+            {
+                booking.DiscountAmount = 0;
+                promoDiscount = 0;
+            }
 
-            decimal combosTotal = booking.OrderCombos.Sum(oc => oc.Price * oc.Quantity);
-            decimal pointsDiscount = booking.PointsDiscountAmount ?? 0m;
-
-            booking.TotalAmount = Math.Max(0, seatSubtotal + serviceFee - promoDiscount + combosTotal - pointsDiscount);
+            booking.TotalAmount = Math.Max(0, seatSubtotal + serviceFee + combosTotal - promoDiscount - pointsDiscount);
 
             // Update pending payment amount
             var payment = await _context.Payments.FirstOrDefaultAsync(p => p.BookingId == booking.BookingId && p.PaymentStatus == PaymentStatus.Pending.ToString(), cancellationToken);
@@ -164,6 +225,12 @@ namespace CinemaBooking.API.Services.Implementations
                 payment.Amount = booking.TotalAmount;
                 _context.Payments.Update(payment);
             }
+
+            // Regenerate VietQR URL if configured
+            var config = _serviceProvider.GetService(typeof(Microsoft.Extensions.Configuration.IConfiguration)) as Microsoft.Extensions.Configuration.IConfiguration;
+            var bankId = config?["VietQR:BankId"] ?? "MB";
+            var accountNo = config?["VietQR:AccountNo"] ?? "0382300380";
+            booking.QRCodeUrl = $"https://img.vietqr.io/image/{bankId}-{accountNo}-compact2.png?amount={Convert.ToInt64(booking.TotalAmount)}&addInfo={booking.BookingCode}";
 
             _context.Bookings.Update(booking);
             await _context.SaveChangesAsync(cancellationToken);
@@ -341,11 +408,20 @@ namespace CinemaBooking.API.Services.Implementations
                 DisplayOrder = createDto.DisplayOrder
             };
 
+            var groupedItems = createDto.ComboItems
+                .GroupBy(ci => ci.ProductId)
+                .Select(g => new ComboItemInputDto
+                {
+                    ProductId = g.Key,
+                    Quantity = g.Sum(x => x.Quantity)
+                })
+                .ToList();
+
             // Map items
-            foreach (var item in createDto.ComboItems)
+            foreach (var item in groupedItems)
             {
                 var product = await _context.Products.FindAsync(item.ProductId);
-                if (product == null)
+                if (product == null || product.IsDeleted)
                 {
                     throw new BusinessException($"Sản phẩm nguyên liệu ID {item.ProductId} không tồn tại.");
                 }
@@ -359,6 +435,7 @@ namespace CinemaBooking.API.Services.Implementations
 
             await _comboRepository.AddComboAsync(combo);
             await _comboRepository.SaveChangesAsync();
+            InvalidateCache();
 
             // Reload to get references mapped
             var dbCombo = await _comboRepository.GetComboByIdAsync(combo.Id);
@@ -379,6 +456,25 @@ namespace CinemaBooking.API.Services.Implementations
                 throw new NotFoundException($"Combo với ID {id} không tồn tại.");
             }
 
+            var groupedItems = updateDto.ComboItems
+                .GroupBy(ci => ci.ProductId)
+                .Select(g => new ComboItemInputDto
+                {
+                    ProductId = g.Key,
+                    Quantity = g.Sum(x => x.Quantity)
+                })
+                .ToList();
+
+            // Verify all products exist
+            foreach (var item in groupedItems)
+            {
+                var product = await _context.Products.FindAsync(item.ProductId);
+                if (product == null || product.IsDeleted)
+                {
+                    throw new BusinessException($"Sản phẩm nguyên liệu ID {item.ProductId} không tồn tại.");
+                }
+            }
+
             combo.Name = updateDto.Name;
             combo.Description = updateDto.Description;
             combo.ImageUrl = updateDto.ImageUrl;
@@ -388,27 +484,40 @@ namespace CinemaBooking.API.Services.Implementations
             combo.IsActive = updateDto.IsActive;
             combo.DisplayOrder = updateDto.DisplayOrder;
 
-            // Reset and update ComboItems
-            _context.ComboItems.RemoveRange(combo.ComboItems);
-            combo.ComboItems.Clear();
+            // Synchronize ComboItems properly without tracking conflicts
+            var incomingProductIds = groupedItems.Select(ci => ci.ProductId).ToHashSet();
 
-            foreach (var item in updateDto.ComboItems)
+            // 1. Remove items no longer in updateDto
+            var itemsToRemove = combo.ComboItems
+                .Where(ci => !incomingProductIds.Contains(ci.ProductId))
+                .ToList();
+
+            foreach (var item in itemsToRemove)
             {
-                var product = await _context.Products.FindAsync(item.ProductId);
-                if (product == null)
-                {
-                    throw new BusinessException($"Sản phẩm nguyên liệu ID {item.ProductId} không tồn tại.");
-                }
-
-                combo.ComboItems.Add(new ComboItem
-                {
-                    ProductId = item.ProductId,
-                    Quantity = item.Quantity
-                });
+                _context.ComboItems.Remove(item);
             }
 
-            await _comboRepository.UpdateComboAsync(combo);
-            await _comboRepository.SaveChangesAsync();
+            // 2. Update existing items or add new ones
+            foreach (var item in groupedItems)
+            {
+                var existingItem = combo.ComboItems.FirstOrDefault(ci => ci.ProductId == item.ProductId);
+                if (existingItem != null)
+                {
+                    existingItem.Quantity = item.Quantity;
+                }
+                else
+                {
+                    combo.ComboItems.Add(new ComboItem
+                    {
+                        ComboId = combo.Id,
+                        ProductId = item.ProductId,
+                        Quantity = item.Quantity
+                    });
+                }
+            }
+
+            await _context.SaveChangesAsync();
+            InvalidateCache();
 
             var dbCombo = await _comboRepository.GetComboByIdAsync(combo.Id);
             return ApiResponse.Success(_mapper.Map<ComboDto>(dbCombo));
@@ -424,6 +533,7 @@ namespace CinemaBooking.API.Services.Implementations
 
             await _comboRepository.DeleteComboAsync(combo);
             var result = await _comboRepository.SaveChangesAsync();
+            InvalidateCache();
             return ApiResponse.Success(result);
         }
 
@@ -438,6 +548,7 @@ namespace CinemaBooking.API.Services.Implementations
             combo.IsActive = isActive;
             _context.Entry(combo).Property(c => c.IsActive).IsModified = true;
             var result = await _context.SaveChangesAsync() > 0;
+            InvalidateCache();
             return ApiResponse.Success(result);
         }
 
@@ -452,6 +563,7 @@ namespace CinemaBooking.API.Services.Implementations
             combo.DisplayOrder = displayOrder;
             _context.Entry(combo).Property(c => c.DisplayOrder).IsModified = true;
             var result = await _context.SaveChangesAsync() > 0;
+            InvalidateCache();
             return ApiResponse.Success(result);
         }
 

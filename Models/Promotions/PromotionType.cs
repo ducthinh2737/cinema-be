@@ -3,6 +3,8 @@ namespace CinemaBooking.API.Models.Promotions
     public enum PromotionType
     {
         Percentage,
-        FixedAmount
+        FixedAmount,
+        SpecialPrice,
+        Combo
     }
 }

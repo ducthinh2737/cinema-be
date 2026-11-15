@@ -73,6 +73,26 @@ namespace CinemaBooking.API.DTOs.Cinemas
         public int PageSize { get; set; } = 10;
     }
 
+    public class CinemaBasicDto
+    {
+        public int CinemaId { get; set; }
+        public string CinemaName { get; set; } = null!;
+        public string Address { get; set; } = null!;
+        public int CityId { get; set; }
+        public string? CityName { get; set; }
+        public string? ImageUrl { get; set; }
+        public string Status { get; set; } = "Active";
+        public string? Phone { get; set; }
+    }
+
+    public class CityWithCinemasDto
+    {
+        public int CityId { get; set; }
+        public string CityName { get; set; } = null!;
+        public List<CinemaBasicDto> Cinemas { get; set; } = new();
+    }
+
+
     // Hall DTOs
     public class HallDto
     {

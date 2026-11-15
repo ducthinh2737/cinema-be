@@ -26,6 +26,13 @@ namespace CinemaBooking.API.Controllers
             _env = env;
         }
 
+        [HttpGet("locations")]
+        public async Task<IActionResult> GetLocations()
+        {
+            var locations = await _cinemaService.GetLocationsWithActiveCinemasAsync();
+            return Ok(locations);
+        }
+
         [HttpGet]
         public async Task<IActionResult> GetCinemas([FromQuery] CinemaQueryParameters queryParams)
         {

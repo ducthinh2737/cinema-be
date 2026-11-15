@@ -20,6 +20,12 @@ namespace CinemaBooking.API.Models.Promotions
         public decimal? MaxDiscountAmount { get; set; }
         
         public decimal? MinimumOrderValue { get; set; }
+
+        public decimal? MaxDiscountPercentOfOrder { get; set; }
+
+        public decimal? MinimumPayableAmount { get; set; }
+
+        public bool AllowZeroPayment { get; set; } = false;
         
         public DateTime StartDate { get; set; }
         
@@ -28,6 +34,12 @@ namespace CinemaBooking.API.Models.Promotions
         public int MaxUsage { get; set; } // UsageLimit
         
         public int CurrentUsage { get; set; } // UsedCount
+
+        public int MaxUsagePerUser { get; set; } = 1;
+
+        public string? ImageUrl { get; set; }
+
+        public string? Status { get; set; } // Draft, Scheduled, Active, Paused, Expired
         
         public bool IsAutoApply { get; set; }
         
@@ -41,5 +53,17 @@ namespace CinemaBooking.API.Models.Promotions
 
         // Navigation
         public ICollection<PromotionCondition> PromotionConditions { get; set; } = new List<PromotionCondition>();
+
+        public string GetEffectiveStatus()
+        {
+            if (IsDeleted) return "Expired";
+            if (string.Equals(Status, "Draft", StringComparison.OrdinalIgnoreCase)) return "Draft";
+            if (!IsActive) return "Paused";
+
+            var now = DateTime.UtcNow;
+            if (now < StartDate) return "Scheduled";
+            if (now > EndDate || (MaxUsage > 0 && CurrentUsage >= MaxUsage)) return "Expired";
+            return "Active";
+        }
     }
 }

@@ -144,7 +144,8 @@ namespace CinemaBooking.API.Services.Implementations.BatchShowtimes
                             HallId = batchDto.HallId,
                             PriceId = batchDto.PriceId,
                             StartTime = cand.StartTime,
-                            EndTime = cand.EndTime
+                            EndTime = cand.EndTime,
+                            InitialPrice = price?.Value ?? 80000m
                         });
                     }
 

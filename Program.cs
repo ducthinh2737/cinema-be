@@ -78,11 +78,20 @@ namespace CinemaBooking.API
             builder.Services.AddScoped<IPricingService, PricingService>();
             builder.Services.AddScoped<IReviewService, ReviewService>();
             builder.Services.AddScoped<IComboService, ComboService>();
+            builder.Services.AddScoped<IGroupBookingService, GroupBookingService>();
             builder.Services.AddScoped<JwtHelper>();
             builder.Services.AddHttpContextAccessor();
             builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
             builder.Services.AddScoped<ISlugService, SlugService>();
             builder.Services.AddScoped<ILoyaltyService, LoyaltyService>();
+            builder.Services.AddScoped<IStaffService, StaffService>();
+
+            // Add SeatHoldPolicy Options and Service
+            builder.Services.AddOptions<CinemaBooking.API.Models.SeatHoldPolicy.SeatHoldPolicyOptions>()
+                .Bind(builder.Configuration.GetSection(CinemaBooking.API.Models.SeatHoldPolicy.SeatHoldPolicyOptions.SectionName))
+                .ValidateDataAnnotations();
+            builder.Services.AddScoped<ISeatHoldPolicyService, SeatHoldPolicyService>();
+
  
             // Add Distributed Caching
             builder.Services.AddDistributedMemoryCache();
@@ -161,6 +170,24 @@ namespace CinemaBooking.API
                     opt.Window = TimeSpan.FromMinutes(1);
                     opt.QueueLimit = 10;
                     opt.QueueProcessingOrder = System.Threading.RateLimiting.QueueProcessingOrder.OldestFirst;
+                });
+                options.AddPolicy("BookingCreatePolicy", httpContext =>
+                {
+                    var userId = httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                                 ?? httpContext.User.FindFirst("id")?.Value
+                                 ?? httpContext.User.FindFirst("UserId")?.Value;
+                    var partitionKey = !string.IsNullOrEmpty(userId)
+                        ? $"user_{userId}"
+                        : $"ip_{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+
+                    return System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+                        partitionKey,
+                        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = 15,
+                            Window = TimeSpan.FromMinutes(1),
+                            QueueLimit = 0
+                        });
                 });
             });
 

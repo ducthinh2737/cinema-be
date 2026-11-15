@@ -6,6 +6,9 @@ namespace CinemaBooking.API.Models.Promotions
         Movie,
         Showtime,
         GoldenHour,
-        MemberLevel
+        MemberLevel,
+        Cinema,
+        SeatType,
+        HallType
     }
 }

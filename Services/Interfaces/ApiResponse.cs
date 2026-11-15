@@ -8,6 +8,11 @@ namespace CinemaBooking.API.Services.Interfaces
         public bool IsSuccess { get; set; }
         public T Data { get; set; } = default!;
         public string Message { get; set; } = string.Empty;
+        public string? ErrorCode { get; set; }
+        public System.DateTime? RestrictedUntil { get; set; }
+        public int? RetryAfterSeconds { get; set; }
+        public int? PendingBookingId { get; set; }
+        public string? PendingBookingCode { get; set; }
     }
 
     /// <summary>
@@ -20,9 +25,24 @@ namespace CinemaBooking.API.Services.Interfaces
             return new ApiResponse<T> { IsSuccess = true, Data = data, Message = message };
         }
 
-        public static ApiResponse<T> Fail<T>(string message)
+        public static ApiResponse<T> Fail<T>(
+            string message,
+            string? errorCode = null,
+            System.DateTime? restrictedUntil = null,
+            int? retryAfterSeconds = null,
+            int? pendingBookingId = null,
+            string? pendingBookingCode = null)
         {
-            return new ApiResponse<T> { IsSuccess = false, Message = message };
+            return new ApiResponse<T>
+            {
+                IsSuccess = false,
+                Message = message,
+                ErrorCode = errorCode,
+                RestrictedUntil = restrictedUntil,
+                RetryAfterSeconds = retryAfterSeconds,
+                PendingBookingId = pendingBookingId,
+                PendingBookingCode = pendingBookingCode
+            };
         }
     }
 }

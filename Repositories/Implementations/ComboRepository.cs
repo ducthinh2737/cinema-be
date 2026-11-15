@@ -21,27 +21,30 @@ namespace CinemaBooking.API.Repositories.Implementations
 
         public async Task<(IEnumerable<Combo> Combos, int TotalCount)> GetPagedCombosAsync(ComboQueryParameters queryParams)
         {
-            var query = _context.Combos
-                .Include(c => c.ComboItems)
-                .ThenInclude(ci => ci.Product)
-                .AsQueryable();
+            var baseQuery = _context.Combos
+                .AsNoTracking()
+                .Where(c => !c.IsDeleted);
 
             // Search
             if (!string.IsNullOrEmpty(queryParams.SearchTerm))
             {
                 var search = queryParams.SearchTerm.ToLower();
-                query = query.Where(c => c.Name.ToLower().Contains(search) || 
+                baseQuery = baseQuery.Where(c => c.Name.ToLower().Contains(search) || 
                                          (c.Description != null && c.Description.ToLower().Contains(search)));
             }
 
             // Filter status
             if (queryParams.IsActive.HasValue)
             {
-                query = query.Where(c => c.IsActive == queryParams.IsActive.Value);
+                baseQuery = baseQuery.Where(c => c.IsActive == queryParams.IsActive.Value);
             }
 
             // Total Count
-            int totalCount = await query.CountAsync();
+            int totalCount = await baseQuery.CountAsync();
+
+            IQueryable<Combo> query = baseQuery
+                .Include(c => c.ComboItems)
+                .ThenInclude(ci => ci.Product);
 
             // Sort
             if (!string.IsNullOrEmpty(queryParams.SortBy))

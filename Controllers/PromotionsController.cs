@@ -24,6 +24,13 @@ namespace CinemaBooking.API.Controllers
             return Ok(result);
         }
 
+        [HttpGet("statistics")]
+        public async Task<IActionResult> GetStatistics()
+        {
+            var stats = await _promotionService.GetStatisticsAsync();
+            return Ok(stats);
+        }
+
         [HttpGet("{id:int}")]
         public async Task<IActionResult> GetPromotionById(int id)
         {
@@ -66,15 +73,34 @@ namespace CinemaBooking.API.Controllers
         }
 
         [Authorize(Roles = "Admin")]
-        [HttpPatch("{id:int}/toggle-status")]
-        public async Task<IActionResult> ToggleStatus(int id)
+        [HttpPost("{id:int}/duplicate")]
+        public async Task<IActionResult> DuplicatePromotion(int id)
         {
-            var updatedPromo = await _promotionService.TogglePromotionStatusAsync(id);
-            if (updatedPromo == null)
+            var duplicatedPromo = await _promotionService.DuplicatePromotionAsync(id);
+            if (duplicatedPromo == null)
             {
                 return NotFound(new { Message = $"Promotion with ID {id} not found." });
             }
-            return Ok(updatedPromo);
+            return Ok(duplicatedPromo);
+        }
+
+        [Authorize(Roles = "Admin")]
+        [HttpPatch("{id:int}/toggle-status")]
+        public async Task<IActionResult> ToggleStatus(int id)
+        {
+            try
+            {
+                var updatedPromo = await _promotionService.TogglePromotionStatusAsync(id);
+                if (updatedPromo == null)
+                {
+                    return NotFound(new { Message = $"Promotion with ID {id} not found." });
+                }
+                return Ok(updatedPromo);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
         }
 
         [Authorize(Roles = "Admin")]
@@ -105,6 +131,7 @@ namespace CinemaBooking.API.Controllers
             return Ok(result);
         }
 
+        [Authorize]
         [HttpPost("apply")]
         public async Task<IActionResult> ApplyPromotion([FromBody] PromotionApplyDto applyDto)
         {

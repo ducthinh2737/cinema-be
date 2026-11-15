@@ -12,6 +12,8 @@ namespace CinemaBooking.API.Services.Interfaces
         Task<PromotionDto?> UpdatePromotionAsync(int id, PromotionUpdateDto updateDto);
         Task<bool> DeletePromotionAsync(int id);
         Task<PromotionDto?> TogglePromotionStatusAsync(int id);
+        Task<PromotionDto?> DuplicatePromotionAsync(int id);
+        Task<PromotionStatisticsDto> GetStatisticsAsync();
 
         // Validation & Application
         Task<PromotionValidateResultDto> ValidatePromotionAsync(PromotionValidateDto validateDto);

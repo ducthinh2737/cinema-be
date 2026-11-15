@@ -10,6 +10,7 @@ using CinemaBooking.API.Models.Notifications;
 using CinemaBooking.API.Models.Logs;
 using CinemaBooking.API.Models.News;
 using CinemaBooking.API.Models.Combos;
+using CinemaBooking.API.Models.Staff;
 
 namespace CinemaBooking.API.Data
 {
@@ -45,6 +46,8 @@ namespace CinemaBooking.API.Data
         public DbSet<Booking> Bookings { get; set; } = null!;
         public DbSet<BookingSeat> BookingSeats { get; set; } = null!;
         public DbSet<BookingPromotion> BookingPromotions { get; set; } = null!;
+        public DbSet<SeatHoldAttempt> SeatHoldAttempts { get; set; } = null!;
+        public DbSet<SeatHoldRestriction> SeatHoldRestrictions { get; set; } = null!;
         public DbSet<Ticket> Tickets { get; set; } = null!;
         public DbSet<Payment> Payments { get; set; } = null!;
         public DbSet<PaymentTransaction> PaymentTransactions { get; set; } = null!;
@@ -65,6 +68,11 @@ namespace CinemaBooking.API.Data
         public DbSet<Combo> Combos { get; set; } = null!;
         public DbSet<ComboItem> ComboItems { get; set; } = null!;
         public DbSet<OrderCombo> OrderCombos { get; set; } = null!;
+        public DbSet<GroupSaleRequest> GroupSaleRequests { get; set; } = null!;
+        public DbSet<GroupBookingItem> GroupBookingItems { get; set; } = null!;
+        public DbSet<GroupBookingPayment> GroupBookingPayments { get; set; } = null!;
+        public DbSet<GroupBookingLog> GroupBookingLogs { get; set; } = null!;
+        public DbSet<StaffShift> StaffShifts { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

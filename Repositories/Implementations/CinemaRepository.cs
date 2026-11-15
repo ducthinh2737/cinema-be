@@ -20,6 +20,41 @@ namespace CinemaBooking.API.Repositories.Implementations
         }
 
         // Cinema
+        public async Task<IEnumerable<CityWithCinemasDto>> GetLocationsWithActiveCinemasAsync()
+        {
+            var cities = await _context.Cities
+                .Where(c => c.Cinemas.Any(cin => cin.Status == "Active" && !cin.IsDeleted))
+                .Select(c => new CityWithCinemasDto
+                {
+                    CityId = c.CityId,
+                    CityName = c.CityName,
+                    Cinemas = c.Cinemas
+                        .Where(cin => cin.Status == "Active" && !cin.IsDeleted)
+                        .OrderBy(cin => cin.CinemaName)
+                        .Select(cin => new CinemaBasicDto
+                        {
+                            CinemaId = cin.CinemaId,
+                            CinemaName = cin.CinemaName,
+                            Address = cin.Address,
+                            CityId = cin.CityId,
+                            CityName = c.CityName,
+                            ImageUrl = cin.ImageUrl,
+                            Status = cin.Status,
+                            Phone = cin.Phone
+                        })
+                        .ToList()
+                })
+                .ToListAsync();
+
+            return cities.OrderBy(c =>
+            {
+                var name = c.CityName.ToLower();
+                if (name.Contains("hà nội") || name.Contains("ha noi")) return 1;
+                if (name.Contains("hồ chí minh") || name.Contains("ho chi minh") || name.Contains("tphcm")) return 2;
+                return 3;
+            }).ThenBy(c => c.CityName).ToList();
+        }
+
         public async Task<(IEnumerable<Cinema> Cinemas, int TotalCount)> GetPagedCinemasAsync(CinemaQueryParameters queryParams)
         {
             var query = _context.Cinemas.Include(c => c.City).Include(c => c.Halls).ThenInclude(h => h.Seats).AsQueryable();

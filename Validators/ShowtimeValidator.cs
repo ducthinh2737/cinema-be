@@ -19,7 +19,7 @@ namespace CinemaBooking.API.Validators
 
             RuleFor(x => x.StartTime)
                 .NotEmpty().WithMessage("Start Time is required.")
-                .GreaterThan(DateTime.UtcNow).WithMessage("Start Time must be in the future.");
+                .GreaterThan(DateTime.UtcNow).WithMessage("Thời gian bắt đầu của suất chiếu phải ở trong tương lai.");
         }
     }
 
@@ -38,7 +38,7 @@ namespace CinemaBooking.API.Validators
 
             RuleFor(x => x.StartTime)
                 .NotEmpty().WithMessage("Start Time is required.")
-                .GreaterThan(DateTime.UtcNow).WithMessage("Start Time must be in the future.");
+                .GreaterThan(DateTime.UtcNow).WithMessage("Thời gian bắt đầu của suất chiếu phải ở trong tương lai.");
         }
     }
 }

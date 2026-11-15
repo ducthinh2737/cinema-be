@@ -1,4 +1,5 @@
 using System;
+using CinemaBooking.API.Models.Cinemas;
 
 namespace CinemaBooking.API.Models.Promotions
 {
@@ -16,6 +17,13 @@ namespace CinemaBooking.API.Models.Promotions
         public int? ShowtimeId { get; set; }
 
         public int? MemberLevelId { get; set; } // Points to MemberTierId
+
+        public int? CinemaId { get; set; }
+        public Cinema? Cinema { get; set; }
+
+        public int? SeatTypeId { get; set; }
+
+        public int? HallTypeId { get; set; }
 
         public TimeSpan? StartHour { get; set; }
 

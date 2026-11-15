@@ -45,10 +45,24 @@ namespace CinemaBooking.API.Controllers
             return Ok(result);
         }
 
+        [HttpPatch("pricing-rules/{id:int}/status")]
+        public async Task<IActionResult> UpdateRuleStatus(int id, [FromBody] PricingRuleStatusUpdateDto dto, CancellationToken cancellationToken)
+        {
+            var result = await _pricingService.UpdateRuleStatusAsync(id, dto.Status, cancellationToken);
+            return Ok(result);
+        }
+
         [HttpDelete("pricing-rules/{id:int}")]
         public async Task<IActionResult> DeleteRule(int id, CancellationToken cancellationToken)
         {
             var result = await _pricingService.DeleteRuleAsync(id, cancellationToken);
+            return Ok(result);
+        }
+
+        [HttpPost("pricing-rules/clone-to-cinema")]
+        public async Task<IActionResult> CloneRulesToCinema([FromBody] CloneRulesToCinemaRequestDto request, CancellationToken cancellationToken)
+        {
+            var result = await _pricingService.CloneRulesToCinemaAsync(request, cancellationToken);
             return Ok(result);
         }
 
@@ -60,14 +74,30 @@ namespace CinemaBooking.API.Controllers
         }
 
         [HttpGet("pricing/compute")]
-        public async Task<IActionResult> ComputePriceGet([FromQuery] string seatType, [FromQuery] int hallId, [FromQuery] int movieId, [FromQuery] int showtimeId, CancellationToken cancellationToken)
+        public async Task<IActionResult> ComputePriceGet(
+            [FromQuery] string? seatType,
+            [FromQuery] int? seatTypeId,
+            [FromQuery] int hallId,
+            [FromQuery] int movieId,
+            [FromQuery] int showtimeId,
+            [FromQuery] DateTime? startTime,
+            [FromQuery] DateTime? showtimeDate,
+            [FromQuery] int? cinemaId,
+            [FromQuery] string? movieFormat,
+            CancellationToken cancellationToken)
         {
             var request = new PricingComputeRequestDto
             {
-                SeatType = seatType,
+                SeatType = seatType ?? "GHẾ THƯỜNG",
+                SeatTypeId = seatTypeId,
                 HallId = hallId,
                 MovieId = movieId,
-                ShowtimeId = showtimeId
+                ShowtimeId = showtimeId,
+                StartTime = startTime,
+                ShowtimeDate = showtimeDate,
+                CinemaId = cinemaId,
+                MovieFormat = movieFormat,
+                IncludeBreakdown = true
             };
             var result = await _pricingService.ComputePriceAsync(request, cancellationToken);
             return Ok(result);

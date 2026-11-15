@@ -23,6 +23,7 @@ namespace CinemaBooking.API.Models.Bookings
         public string BookingStatus { get; set; } = null!;
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public DateTime? ExpiresAt { get; set; }
 
         public decimal ServiceFee { get; set; }
 
@@ -33,7 +34,7 @@ namespace CinemaBooking.API.Models.Bookings
 
         public string? QRCodeUrl { get; set; }
 
-        public byte[] RowVersion { get; set; } = null!;
+        public byte[] RowVersion { get; set; } = new byte[8];
 
         public int? PromotionId { get; set; }
         public Promotion? Promotion { get; set; }
@@ -46,5 +47,6 @@ namespace CinemaBooking.API.Models.Bookings
 
         public ICollection<Payment> Payments { get; set; } = new List<Payment>();
         public ICollection<OrderCombo> OrderCombos { get; set; } = new List<OrderCombo>();
+        public SeatHoldAttempt? SeatHoldAttempt { get; set; }
     }
 }

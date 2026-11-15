@@ -38,4 +38,33 @@ namespace CinemaBooking.API.Domain.Exceptions
     {
         public BadRequestException(string message) : base(message) { }
     }
+
+    /// <summary>
+    /// Represents errors triggered by the Anti Seat Holding Abuse policy
+    /// (e.g. SEAT_HOLD_LIMIT_EXCEEDED, ACTIVE_BOOKING_EXISTS, SEAT_HOLD_RESTRICTED, SAME_SEAT_COOLDOWN).
+    /// </summary>
+    public class SeatHoldPolicyException : BusinessException
+    {
+        public string ErrorCode { get; }
+        public DateTime? RestrictedUntil { get; }
+        public int? RetryAfterSeconds { get; }
+        public int? PendingBookingId { get; }
+        public string? PendingBookingCode { get; }
+
+        public SeatHoldPolicyException(
+            string errorCode,
+            string message,
+            DateTime? restrictedUntil = null,
+            int? retryAfterSeconds = null,
+            int? pendingBookingId = null,
+            string? pendingBookingCode = null)
+            : base(message)
+        {
+            ErrorCode = errorCode;
+            RestrictedUntil = restrictedUntil;
+            RetryAfterSeconds = retryAfterSeconds;
+            PendingBookingId = pendingBookingId;
+            PendingBookingCode = pendingBookingCode;
+        }
+    }
 }

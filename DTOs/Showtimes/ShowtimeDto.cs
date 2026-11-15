@@ -19,6 +19,11 @@ namespace CinemaBooking.API.DTOs.Showtimes
         public int AvailableSeats { get; set; }
         public int TotalSeats { get; set; }
         public string Status { get; set; } = null!;
+        public bool? IsPriceOverride { get; set; }
+        public decimal? CustomPrice { get; set; }
+        public decimal? InitialPrice { get; set; }
+        public string? PriceSnapshot { get; set; }
+        public bool IsEnded { get; set; }
         public CinemaBooking.API.DTOs.Cinemas.HallDto? Hall { get; set; }
         public CinemaBooking.API.DTOs.Movies.MovieDto? Movie { get; set; }
     }
@@ -65,6 +70,8 @@ namespace CinemaBooking.API.DTOs.Showtimes
         public int? CinemaId { get; set; }
         public int? MovieId { get; set; }
         public DateTime? Date { get; set; }
+        public DateTime? DateFrom { get; set; }
+        public DateTime? DateTo { get; set; }
         public string? Status { get; set; }
         public string? SearchTerm { get; set; }
         public string? SortBy { get; set; }

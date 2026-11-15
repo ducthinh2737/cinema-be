@@ -12,6 +12,11 @@ namespace CinemaBooking.API.Data.Configurations
             builder.Property(c => c.ApplyType).IsRequired().HasMaxLength(30).HasConversion<string>();
             builder.Property(c => c.DaysOfWeek).HasMaxLength(150);
 
+            // Scopes
+            builder.Property(c => c.CinemaId);
+            builder.Property(c => c.SeatTypeId);
+            builder.Property(c => c.HallTypeId);
+
             // Optional time constraints
             builder.Property(c => c.StartHour);
             builder.Property(c => c.EndHour);

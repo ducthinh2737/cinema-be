@@ -167,11 +167,12 @@ namespace CinemaBooking.API.Services.Implementations
             foreach (var seat in seats)
             {
                 decimal seatPrice = 0;
+                string seatTypeName = seat.SeatType?.TypeName ?? "STANDARD";
                 if (pricingService != null)
                 {
                     var computeReq = new PricingComputeRequestDto
                     {
-                        SeatType = seat.SeatType?.TypeName ?? "STANDARD",
+                        SeatType = seatTypeName,
                         HallId = showtime.HallId,
                         MovieId = showtime.MovieId,
                         ShowtimeId = showtime.ShowtimeId
@@ -188,10 +189,17 @@ namespace CinemaBooking.API.Services.Implementations
                     seatPrice = showtime.Price?.Value ?? 80000m;
                 }
 
+                // Đối với ghế đôi: Giá Pricing Engine là trọn gói cho cả cặp ghế đôi.
+                // Chia 2 cho từng vị trí ghế vật lý để tổng tiền cả cặp đúng bằng giá ghế đôi.
+                if (PricingService.IsCoupleSeat(seatTypeName))
+                {
+                    seatPrice = seatPrice / 2m;
+                }
+
                 subtotal += seatPrice;
             }
 
-            decimal serviceFee = request.SeatIds.Any() ? 5000m : 0m;
+            decimal serviceFee = 0m;
             decimal originalTotal = subtotal + serviceFee;
 
             // 1 point = 1,000 VNĐ

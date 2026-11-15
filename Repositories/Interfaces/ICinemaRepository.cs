@@ -9,6 +9,7 @@ namespace CinemaBooking.API.Repositories.Interfaces
     {
         // Cinema
         Task<(IEnumerable<Cinema> Cinemas, int TotalCount)> GetPagedCinemasAsync(CinemaQueryParameters queryParams);
+        Task<IEnumerable<CityWithCinemasDto>> GetLocationsWithActiveCinemasAsync();
         Task<Cinema?> GetCinemaByIdAsync(int id);
         Task AddCinemaAsync(Cinema cinema);
         Task UpdateCinemaAsync(Cinema cinema);

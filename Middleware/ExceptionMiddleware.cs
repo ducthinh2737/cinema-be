@@ -59,10 +59,30 @@ namespace CinemaBooking.API.Middleware
                 correlationId = context.TraceIdentifier;
             }
 
+            string? errorCode = null;
+            DateTime? restrictedUntil = null;
+            int? retryAfterSeconds = null;
+            int? pendingBookingId = null;
+            string? pendingBookingCode = null;
+
+            if (exception is CinemaBooking.API.Domain.Exceptions.SeatHoldPolicyException policyEx)
+            {
+                errorCode = policyEx.ErrorCode;
+                restrictedUntil = policyEx.RestrictedUntil;
+                retryAfterSeconds = policyEx.RetryAfterSeconds;
+                pendingBookingId = policyEx.PendingBookingId;
+                pendingBookingCode = policyEx.PendingBookingCode;
+            }
+
             var response = new ErrorResponse
             {
                 StatusCode = context.Response.StatusCode,
                 Message = exception.Message,
+                ErrorCode = errorCode,
+                RestrictedUntil = restrictedUntil,
+                RetryAfterSeconds = retryAfterSeconds,
+                PendingBookingId = pendingBookingId,
+                PendingBookingCode = pendingBookingCode,
                 Details = _env.IsDevelopment() ? exception.ToString() : "An unexpected error occurred. Please contact administrator.",
                 TraceId = context.TraceIdentifier,
                 CorrelationId = correlationId
@@ -79,6 +99,11 @@ namespace CinemaBooking.API.Middleware
     {
         public int StatusCode { get; set; }
         public string Message { get; set; } = null!;
+        public string? ErrorCode { get; set; }
+        public DateTime? RestrictedUntil { get; set; }
+        public int? RetryAfterSeconds { get; set; }
+        public int? PendingBookingId { get; set; }
+        public string? PendingBookingCode { get; set; }
         public string? Details { get; set; }
         public string TraceId { get; set; } = null!;
         public string CorrelationId { get; set; } = null!;

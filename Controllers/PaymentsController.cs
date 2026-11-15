@@ -102,15 +102,35 @@ namespace CinemaBooking.API.Controllers
         {
             try
             {
-                // Optional security token check
-                var expectedKey = _configuration["SePay:ApiKey"];
+                // Security token check for SePay Webhook
+                var expectedKey = _configuration["SePay:ApiKey"]?.Trim();
                 if (!string.IsNullOrEmpty(expectedKey))
                 {
-                    var authHeader = Request.Headers["Authorization"].ToString();
-                    var token = authHeader.Replace("Apikey ", "", StringComparison.OrdinalIgnoreCase).Trim();
-                    if (token != expectedKey.Trim())
+                    var authHeader = Request.Headers["Authorization"].ToString().Trim();
+                    var xApiKey = Request.Headers["X-Api-Key"].ToString().Trim();
+                    var queryKey = Request.Query["apiKey"].ToString().Trim();
+                    if (string.IsNullOrEmpty(queryKey))
                     {
-                        return Unauthorized(new { Message = "Bảo mật webhook không hợp lệ." });
+                        queryKey = Request.Query["apikey"].ToString().Trim();
+                    }
+
+                    var token = authHeader;
+                    if (token.StartsWith("Apikey ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        token = token.Substring(7).Trim();
+                    }
+                    else if (token.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        token = token.Substring(7).Trim();
+                    }
+
+                    bool isValid = (!string.IsNullOrEmpty(token) && string.Equals(token, expectedKey, StringComparison.Ordinal))
+                                || (!string.IsNullOrEmpty(xApiKey) && string.Equals(xApiKey, expectedKey, StringComparison.Ordinal))
+                                || (!string.IsNullOrEmpty(queryKey) && string.Equals(queryKey, expectedKey, StringComparison.Ordinal));
+
+                    if (!isValid)
+                    {
+                        return Unauthorized(new { Message = "Bảo mật webhook không hợp lệ. API Key không khớp." });
                     }
                 }
 

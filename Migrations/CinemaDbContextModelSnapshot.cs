@@ -73,6 +73,9 @@ namespace CinemaBooking.API.Migrations
                     b.Property<decimal>("DiscountAmount")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<DateTime?>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<decimal?>("PointsDiscountAmount")
                         .HasColumnType("decimal(18,2)");
 
@@ -161,6 +164,557 @@ namespace CinemaBooking.API.Migrations
                     b.HasIndex("SeatId");
 
                     b.ToTable("BookingSeats");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.GroupBookingItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("ComboId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("GroupSaleRequestId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ItemName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("TotalPrice")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ComboId");
+
+                    b.HasIndex("GroupSaleRequestId");
+
+                    b.ToTable("GroupBookingItems");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.GroupBookingLog", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("GroupSaleRequestId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("NewStatus")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PreviousStatus")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<int?>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GroupSaleRequestId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("GroupBookingLogs");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.GroupBookingPayment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("ConfirmedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ConfirmedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("GroupSaleRequestId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PaymentCode")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("PaymentType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("QrImageUrl")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("TransactionReference")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("TransferContent")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConfirmedByUserId");
+
+                    b.HasIndex("GroupSaleRequestId");
+
+                    b.ToTable("GroupBookingPayments");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.GroupSaleRequest", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AllocatedSeatIds")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("AllocatedSeatNames")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ApprovalStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasDefaultValue("NotRequired");
+
+                    b.Property<DateTime?>("ApprovedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ApprovedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("AssignedHallId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("AssignedHallIds")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("AssignedStaffId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CancellationReason")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("CinemaId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("ComboSubtotal")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("CompanyAddress")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("CompanyName")
+                        .HasMaxLength(250)
+                        .HasColumnType("nvarchar(250)");
+
+                    b.Property<int?>("ConfirmedBookingId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("CustomerConfirmedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CustomerRejectionReason")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal?>("DepositAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("DesiredDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("DesiredTimeSlot")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal?>("DiscountAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("DiscountRate")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("EstimatedTickets")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("ExtraServicesFee")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("FullName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<bool>("HasFandB")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("InvoiceRecipientEmail")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsPrivateScreening")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("MovieTitle")
+                        .HasMaxLength(250)
+                        .HasColumnType("nvarchar(250)");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal>("PaidAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("PaymentStatus")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("PhoneNumber")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime?>("ProposedDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ProposedHallId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ProposedNotes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ProposedTimeSlot")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("QuotationExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("QuotationTerms")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal?>("QuotedPrice")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("RefundAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("RefundBankAccountName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("RefundBankAccountNumber")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("RefundBankName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("RefundNotes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("RefundRequestedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal?>("RemainingAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("RequestCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<bool>("RequiresInvoice")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RequiresManagerApproval")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("RescheduleAllocatedSeatIds")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("RescheduleAllocatedSeatNames")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("RescheduleCompletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("RescheduleDesiredDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RescheduleDesiredTimeSlot")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal?>("RescheduleNewPrice")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("RescheduleOldPrice")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("ReschedulePriceDifference")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("RescheduleReason")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("RescheduleRejectionReason")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("RescheduleRequestedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("RescheduleReviewedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("RescheduleReviewedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RescheduleStaffNotes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("RescheduleStatus")
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasDefaultValue("None");
+
+                    b.Property<int?>("RescheduleTargetHallId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("RescheduleTargetShowtimeId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ShowtimeId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("StaffNotes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("TaxNumber")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("TicketQuantity")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TicketStatus")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<decimal?>("TicketSubtotal")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TicketUnitPrice")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApprovedByUserId");
+
+                    b.HasIndex("AssignedHallId");
+
+                    b.HasIndex("AssignedStaffId");
+
+                    b.HasIndex("CinemaId");
+
+                    b.HasIndex("ConfirmedBookingId");
+
+                    b.HasIndex("ProposedHallId");
+
+                    b.HasIndex("RescheduleReviewedByUserId");
+
+                    b.HasIndex("RescheduleTargetHallId");
+
+                    b.HasIndex("RescheduleTargetShowtimeId");
+
+                    b.HasIndex("ShowtimeId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("GroupSaleRequests");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.SeatHoldAttempt", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("BookingId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ReleaseReason")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<DateTime?>("ReleasedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SeatIds")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("ShowtimeId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("StartedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BookingId")
+                        .IsUnique()
+                        .HasFilter("[BookingId] IS NOT NULL");
+
+                    b.HasIndex("ShowtimeId", "Status");
+
+                    b.HasIndex("UserId", "StartedAt");
+
+                    b.HasIndex("UserId", "Status", "ReleasedAt");
+
+                    b.ToTable("SeatHoldAttempts");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.SeatHoldRestriction", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("RestrictedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("RestrictedUntil")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RestrictionType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ViolationCount")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Status");
+
+                    b.HasIndex("UserId", "RestrictedUntil", "Status");
+
+                    b.ToTable("SeatHoldRestrictions");
                 });
 
             modelBuilder.Entity("CinemaBooking.API.Models.Bookings.Ticket", b =>
@@ -288,7 +842,7 @@ namespace CinemaBooking.API.Migrations
                             CinemaName = "Cinema 1",
                             CityId = 1,
                             ClosingTime = "23:00",
-                            CreatedAt = new DateTime(2026, 7, 1, 5, 31, 36, 956, DateTimeKind.Utc).AddTicks(5745),
+                            CreatedAt = new DateTime(2026, 11, 12, 5, 53, 13, 255, DateTimeKind.Utc).AddTicks(169),
                             IsDeleted = false,
                             OpeningTime = "08:00",
                             Status = "Active"
@@ -300,7 +854,7 @@ namespace CinemaBooking.API.Migrations
                             CinemaName = "Cinema 2",
                             CityId = 2,
                             ClosingTime = "23:00",
-                            CreatedAt = new DateTime(2026, 7, 1, 5, 31, 36, 956, DateTimeKind.Utc).AddTicks(5748),
+                            CreatedAt = new DateTime(2026, 11, 12, 5, 53, 13, 255, DateTimeKind.Utc).AddTicks(173),
                             IsDeleted = false,
                             OpeningTime = "08:00",
                             Status = "Active"
@@ -559,8 +1113,7 @@ namespace CinemaBooking.API.Migrations
                         .HasDefaultValue(0);
 
                     b.Property<string>("ImageUrl")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()
@@ -845,21 +1398,21 @@ namespace CinemaBooking.API.Migrations
                         new
                         {
                             GenreId = 1,
-                            CreatedAt = new DateTime(2026, 7, 1, 5, 31, 36, 956, DateTimeKind.Utc).AddTicks(5690),
+                            CreatedAt = new DateTime(2026, 11, 12, 5, 53, 13, 255, DateTimeKind.Utc).AddTicks(43),
                             GenreName = "Action",
                             IsDeleted = false
                         },
                         new
                         {
                             GenreId = 2,
-                            CreatedAt = new DateTime(2026, 7, 1, 5, 31, 36, 956, DateTimeKind.Utc).AddTicks(5694),
+                            CreatedAt = new DateTime(2026, 11, 12, 5, 53, 13, 255, DateTimeKind.Utc).AddTicks(50),
                             GenreName = "Comedy",
                             IsDeleted = false
                         },
                         new
                         {
                             GenreId = 3,
-                            CreatedAt = new DateTime(2026, 7, 1, 5, 31, 36, 956, DateTimeKind.Utc).AddTicks(5695),
+                            CreatedAt = new DateTime(2026, 11, 12, 5, 53, 13, 255, DateTimeKind.Utc).AddTicks(52),
                             GenreName = "Drama",
                             IsDeleted = false
                         });
@@ -1504,6 +2057,11 @@ namespace CinemaBooking.API.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("PromotionId"));
 
+                    b.Property<bool>("AllowZeroPayment")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -1528,6 +2086,10 @@ namespace CinemaBooking.API.Migrations
                     b.Property<DateTime>("EndDate")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("ImageUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
@@ -1540,10 +2102,21 @@ namespace CinemaBooking.API.Migrations
                     b.Property<decimal?>("MaxDiscountAmount")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<decimal?>("MaxDiscountPercentOfOrder")
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<int>("MaxUsage")
                         .HasColumnType("int");
 
+                    b.Property<int>("MaxUsagePerUser")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
                     b.Property<decimal?>("MinimumOrderValue")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("MinimumPayableAmount")
                         .HasColumnType("decimal(18,2)");
 
                     b.Property<string>("Name")
@@ -1558,6 +2131,10 @@ namespace CinemaBooking.API.Migrations
 
                     b.Property<DateTime>("StartDate")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
 
                     b.HasKey("PromotionId");
 
@@ -1577,12 +2154,18 @@ namespace CinemaBooking.API.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("nvarchar(30)");
 
+                    b.Property<int?>("CinemaId")
+                        .HasColumnType("int");
+
                     b.Property<string>("DaysOfWeek")
                         .HasMaxLength(150)
                         .HasColumnType("nvarchar(150)");
 
                     b.Property<TimeSpan?>("EndHour")
                         .HasColumnType("time");
+
+                    b.Property<int?>("HallTypeId")
+                        .HasColumnType("int");
 
                     b.Property<int?>("MemberLevelId")
                         .HasColumnType("int");
@@ -1593,6 +2176,9 @@ namespace CinemaBooking.API.Migrations
                     b.Property<int>("PromotionId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("SeatTypeId")
+                        .HasColumnType("int");
+
                     b.Property<int?>("ShowtimeId")
                         .HasColumnType("int");
 
@@ -1600,6 +2186,8 @@ namespace CinemaBooking.API.Migrations
                         .HasColumnType("time");
 
                     b.HasKey("PromotionConditionId");
+
+                    b.HasIndex("CinemaId");
 
                     b.HasIndex("PromotionId");
 
@@ -1666,6 +2254,9 @@ namespace CinemaBooking.API.Migrations
                     b.Property<decimal>("BasePrice")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<int?>("CinemaId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -1673,16 +2264,38 @@ namespace CinemaBooking.API.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<DateTime?>("EndDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<TimeSpan?>("EndTime")
+                        .HasColumnType("time");
+
                     b.Property<string>("HallType")
                         .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("MovieId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Name")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("Priority")
                         .HasColumnType("int");
 
+                    b.Property<string>("RuleType")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("SeatType")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("StartDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<TimeSpan?>("StartTime")
+                        .HasColumnType("time");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -1693,6 +2306,10 @@ namespace CinemaBooking.API.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CinemaId");
+
+                    b.HasIndex("MovieId");
 
                     b.ToTable("PricingRules");
                 });
@@ -1714,6 +2331,9 @@ namespace CinemaBooking.API.Migrations
                     b.Property<int>("HallId")
                         .HasColumnType("int");
 
+                    b.Property<decimal?>("InitialPrice")
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("bit");
 
@@ -1725,6 +2345,9 @@ namespace CinemaBooking.API.Migrations
 
                     b.Property<int>("PriceId")
                         .HasColumnType("int");
+
+                    b.Property<string>("PriceSnapshot")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
@@ -1751,6 +2374,70 @@ namespace CinemaBooking.API.Migrations
                     b.HasIndex("PriceId");
 
                     b.ToTable("Showtimes");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Staff.StaffShift", b =>
+                {
+                    b.Property<int>("ShiftId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("ShiftId"));
+
+                    b.Property<int>("CinemaId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CinemaName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("CounterCode")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("EndTime")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("InitialCash")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("StaffName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("StaffUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("StartTime")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<decimal>("TotalCardQrRevenue")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("TotalCashRevenue")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("TotalCombosSold")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("TotalRevenue")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("TotalTicketsSold")
+                        .HasColumnType("int");
+
+                    b.HasKey("ShiftId");
+
+                    b.ToTable("StaffShifts");
                 });
 
             modelBuilder.Entity("CinemaBooking.API.Models.Users.LoyaltyTransaction", b =>
@@ -2064,6 +2751,177 @@ namespace CinemaBooking.API.Migrations
                     b.Navigation("Seat");
                 });
 
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.GroupBookingItem", b =>
+                {
+                    b.HasOne("CinemaBooking.API.Models.Combos.Combo", "Combo")
+                        .WithMany()
+                        .HasForeignKey("ComboId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("CinemaBooking.API.Models.Bookings.GroupSaleRequest", "GroupSaleRequest")
+                        .WithMany("Items")
+                        .HasForeignKey("GroupSaleRequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Combo");
+
+                    b.Navigation("GroupSaleRequest");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.GroupBookingLog", b =>
+                {
+                    b.HasOne("CinemaBooking.API.Models.Bookings.GroupSaleRequest", "GroupSaleRequest")
+                        .WithMany("Logs")
+                        .HasForeignKey("GroupSaleRequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("CinemaBooking.API.Models.Users.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("GroupSaleRequest");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.GroupBookingPayment", b =>
+                {
+                    b.HasOne("CinemaBooking.API.Models.Users.User", "ConfirmedByUser")
+                        .WithMany()
+                        .HasForeignKey("ConfirmedByUserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("CinemaBooking.API.Models.Bookings.GroupSaleRequest", "GroupSaleRequest")
+                        .WithMany("Payments")
+                        .HasForeignKey("GroupSaleRequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ConfirmedByUser");
+
+                    b.Navigation("GroupSaleRequest");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.GroupSaleRequest", b =>
+                {
+                    b.HasOne("CinemaBooking.API.Models.Users.User", "ApprovedByUser")
+                        .WithMany()
+                        .HasForeignKey("ApprovedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("CinemaBooking.API.Models.Cinemas.Hall", "AssignedHall")
+                        .WithMany()
+                        .HasForeignKey("AssignedHallId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("CinemaBooking.API.Models.Users.User", "AssignedStaff")
+                        .WithMany()
+                        .HasForeignKey("AssignedStaffId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("CinemaBooking.API.Models.Cinemas.Cinema", "Cinema")
+                        .WithMany()
+                        .HasForeignKey("CinemaId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("CinemaBooking.API.Models.Bookings.Booking", "ConfirmedBooking")
+                        .WithMany()
+                        .HasForeignKey("ConfirmedBookingId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("CinemaBooking.API.Models.Cinemas.Hall", "ProposedHall")
+                        .WithMany()
+                        .HasForeignKey("ProposedHallId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("CinemaBooking.API.Models.Users.User", "RescheduleReviewedByUser")
+                        .WithMany()
+                        .HasForeignKey("RescheduleReviewedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("CinemaBooking.API.Models.Cinemas.Hall", "RescheduleTargetHall")
+                        .WithMany()
+                        .HasForeignKey("RescheduleTargetHallId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("CinemaBooking.API.Models.Showtimes.Showtime", "RescheduleTargetShowtime")
+                        .WithMany()
+                        .HasForeignKey("RescheduleTargetShowtimeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("CinemaBooking.API.Models.Showtimes.Showtime", "Showtime")
+                        .WithMany()
+                        .HasForeignKey("ShowtimeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("CinemaBooking.API.Models.Users.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("ApprovedByUser");
+
+                    b.Navigation("AssignedHall");
+
+                    b.Navigation("AssignedStaff");
+
+                    b.Navigation("Cinema");
+
+                    b.Navigation("ConfirmedBooking");
+
+                    b.Navigation("ProposedHall");
+
+                    b.Navigation("RescheduleReviewedByUser");
+
+                    b.Navigation("RescheduleTargetHall");
+
+                    b.Navigation("RescheduleTargetShowtime");
+
+                    b.Navigation("Showtime");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.SeatHoldAttempt", b =>
+                {
+                    b.HasOne("CinemaBooking.API.Models.Bookings.Booking", "Booking")
+                        .WithOne("SeatHoldAttempt")
+                        .HasForeignKey("CinemaBooking.API.Models.Bookings.SeatHoldAttempt", "BookingId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("CinemaBooking.API.Models.Showtimes.Showtime", "Showtime")
+                        .WithMany()
+                        .HasForeignKey("ShowtimeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("CinemaBooking.API.Models.Users.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Booking");
+
+                    b.Navigation("Showtime");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.SeatHoldRestriction", b =>
+                {
+                    b.HasOne("CinemaBooking.API.Models.Users.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("CinemaBooking.API.Models.Bookings.Ticket", b =>
                 {
                     b.HasOne("CinemaBooking.API.Models.Bookings.Booking", "Booking")
@@ -2335,11 +3193,17 @@ namespace CinemaBooking.API.Migrations
 
             modelBuilder.Entity("CinemaBooking.API.Models.Promotions.PromotionCondition", b =>
                 {
+                    b.HasOne("CinemaBooking.API.Models.Cinemas.Cinema", "Cinema")
+                        .WithMany()
+                        .HasForeignKey("CinemaId");
+
                     b.HasOne("CinemaBooking.API.Models.Promotions.Promotion", "Promotion")
                         .WithMany("PromotionConditions")
                         .HasForeignKey("PromotionId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Cinema");
 
                     b.Navigation("Promotion");
                 });
@@ -2361,6 +3225,21 @@ namespace CinemaBooking.API.Migrations
                     b.Navigation("Promotion");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Showtimes.PricingRule", b =>
+                {
+                    b.HasOne("CinemaBooking.API.Models.Cinemas.Cinema", "Cinema")
+                        .WithMany()
+                        .HasForeignKey("CinemaId");
+
+                    b.HasOne("CinemaBooking.API.Models.Movies.Movie", "Movie")
+                        .WithMany()
+                        .HasForeignKey("MovieId");
+
+                    b.Navigation("Cinema");
+
+                    b.Navigation("Movie");
                 });
 
             modelBuilder.Entity("CinemaBooking.API.Models.Showtimes.Showtime", b =>
@@ -2468,6 +3347,17 @@ namespace CinemaBooking.API.Migrations
                     b.Navigation("BookingSeats");
 
                     b.Navigation("OrderCombos");
+
+                    b.Navigation("Payments");
+
+                    b.Navigation("SeatHoldAttempt");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.Bookings.GroupSaleRequest", b =>
+                {
+                    b.Navigation("Items");
+
+                    b.Navigation("Logs");
 
                     b.Navigation("Payments");
                 });

@@ -36,6 +36,11 @@ namespace CinemaBooking.API.Services.Implementations
             };
         }
 
+        public async Task<IEnumerable<CityWithCinemasDto>> GetLocationsWithActiveCinemasAsync()
+        {
+            return await _cinemaRepository.GetLocationsWithActiveCinemasAsync();
+        }
+
         public async Task<CinemaDto?> GetCinemaByIdAsync(int id)
         {
             var cinema = await _cinemaRepository.GetCinemaByIdAsync(id);

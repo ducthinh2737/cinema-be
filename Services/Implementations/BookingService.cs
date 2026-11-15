@@ -23,6 +23,8 @@ using CinemaBooking.API.DTOs.Showtimes;
 using CinemaBooking.API.DTOs.Users;
 using CinemaBooking.API.SignalR;
 using CinemaBooking.API.DTOs.Promotions;
+using CinemaBooking.API.Domain.Exceptions;
+using Microsoft.Extensions.Configuration;
 using CinemaBooking.API.DTOs.Combos;
 
 namespace CinemaBooking.API.Services.Implementations
@@ -43,6 +45,8 @@ namespace CinemaBooking.API.Services.Implementations
         private readonly IMemoryCache _memoryCache;
         private readonly ILogger<BookingService> _logger;
         private readonly IServiceProvider _serviceProvider;
+        private readonly IConfiguration _configuration;
+        private readonly ISeatHoldPolicyService _seatHoldPolicyService;
 
         public BookingService(
             CinemaDbContext context,
@@ -52,7 +56,9 @@ namespace CinemaBooking.API.Services.Implementations
             ISeatLockService seatLockService,
             IMemoryCache memoryCache,
             ILogger<BookingService> logger,
-            IServiceProvider serviceProvider)
+            IServiceProvider serviceProvider,
+            IConfiguration configuration,
+            ISeatHoldPolicyService? seatHoldPolicyService = null)
         {
             _context = context;
             _bookingRepository = bookingRepository;
@@ -62,6 +68,9 @@ namespace CinemaBooking.API.Services.Implementations
             _memoryCache = memoryCache;
             _logger = logger;
             _serviceProvider = serviceProvider;
+            _configuration = configuration;
+            _seatHoldPolicyService = seatHoldPolicyService ?? serviceProvider.GetService(typeof(ISeatHoldPolicyService)) as ISeatHoldPolicyService
+                ?? throw new ArgumentNullException(nameof(seatHoldPolicyService));
         }
 
         #endregion
@@ -76,9 +85,12 @@ namespace CinemaBooking.API.Services.Implementations
             _logger.LogInformation("Retrieving booking by ID: {BookingId}", id);
             var booking = await _context.Bookings
                 .Include(b => b.User)
-                .Include(b => b.BookingSeats).ThenInclude(bs => bs.Seat)
+                .Include(b => b.BookingSeats).ThenInclude(bs => bs.Seat).ThenInclude(s => s.SeatType)
                 .Include(b => b.Showtime).ThenInclude(s => s.Movie)
                 .Include(b => b.Showtime).ThenInclude(s => s.Hall).ThenInclude(h => h.Cinema)
+                .Include(b => b.OrderCombos).ThenInclude(oc => oc.Combo)
+                .Include(b => b.Promotion)
+                .Include(b => b.Payments)
                 .AsNoTracking()
                 .FirstOrDefaultAsync(b => b.BookingId == id, cancellationToken);
 
@@ -88,6 +100,27 @@ namespace CinemaBooking.API.Services.Implementations
             }
 
             var dto = _mapper.Map<BookingDto>(booking);
+            if (booking.Payments != null && booking.Payments.Any())
+            {
+                var latestPayment = booking.Payments
+                    .OrderByDescending(p => p.PaymentDate)
+                    .FirstOrDefault(p => p.PaymentStatus == CinemaBooking.API.Models.Enums.PaymentStatus.Completed.ToString() 
+                                      || p.PaymentStatus == "Success" 
+                                      || p.PaymentStatus == "Paid")
+                    ?? booking.Payments.OrderByDescending(p => p.PaymentDate).FirstOrDefault();
+
+                if (latestPayment != null)
+                {
+                    dto.PaymentMethod = latestPayment.PaymentMethod;
+                    dto.PaymentDate = latestPayment.PaymentDate;
+                    var tx = await _context.PaymentTransactions
+                        .AsNoTracking()
+                        .Where(pt => pt.PaymentId == latestPayment.PaymentId)
+                        .OrderByDescending(pt => pt.CreatedAt)
+                        .FirstOrDefaultAsync(cancellationToken);
+                    dto.TransactionId = tx?.TransactionReference;
+                }
+            }
             return ApiResponse.Success(MapToResponseDto(dto, booking.QRCodeUrl));
         }
 
@@ -98,7 +131,6 @@ namespace CinemaBooking.API.Services.Implementations
         {
             _logger.LogInformation("Retrieving bookings for User ID: {UserId}", userId);
             var bookings = await _context.Bookings
-                .Include(b => b.User)
                 .Include(b => b.BookingSeats).ThenInclude(bs => bs.Seat)
                 .Include(b => b.Showtime).ThenInclude(s => s.Movie)
                 .Include(b => b.Showtime).ThenInclude(s => s.Hall).ThenInclude(h => h.Cinema)
@@ -109,10 +141,10 @@ namespace CinemaBooking.API.Services.Implementations
 
             var mappedList = bookings.Select(b => {
                 var dto = _mapper.Map<BookingDto>(b);
-                return MapToResponseDto(dto, b.QRCodeUrl);
-            });
+                return MapToResponseDto(dto, b.QRCodeUrl, generateQrIfMissing: false);
+            }).ToList();
 
-            return ApiResponse.Success(mappedList);
+            return ApiResponse.Success<IEnumerable<BookingResponseDto>>(mappedList);
         }
 
         /// <summary>
@@ -132,10 +164,10 @@ namespace CinemaBooking.API.Services.Implementations
 
             var mappedList = bookings.Select(b => {
                 var dto = _mapper.Map<BookingDto>(b);
-                return MapToResponseDto(dto, b.QRCodeUrl);
-            });
+                return MapToResponseDto(dto, b.QRCodeUrl, generateQrIfMissing: false);
+            }).ToList();
 
-            return ApiResponse.Success(mappedList);
+            return ApiResponse.Success<IEnumerable<BookingResponseDto>>(mappedList);
         }
 
 
@@ -145,12 +177,41 @@ namespace CinemaBooking.API.Services.Implementations
         /// </summary>
         public async Task<ApiResponse<BookingResponseDto>> CreateBookingAsync(int userId, BookingCreateDto createDto, CancellationToken cancellationToken = default)
         {
-            _logger.LogInformation("Attempting to create booking for User ID {UserId} on Showtime ID {ShowtimeId}", userId, createDto.ShowtimeId);
-            
-            // 1. Validation
-            if (createDto.SeatIds == null || !createDto.SeatIds.Any())
+            _logger.LogInformation("Attempting to create booking for User ID {UserId} on Showtime ID {ShowtimeId}", userId, createDto?.ShowtimeId);
+
+            if (userId <= 0)
             {
-                throw new ValidationException("Bạn phải chọn ít nhất một ghế để đặt.");
+                return ApiResponse.Fail<BookingResponseDto>("Tài khoản người dùng không hợp lệ.", "INVALID_USER");
+            }
+
+            if (createDto == null || createDto.ShowtimeId <= 0 || createDto.SeatIds == null || !createDto.SeatIds.Any())
+            {
+                throw new ValidationException("Dữ liệu đặt vé không hợp lệ.");
+            }
+
+            if (createDto.SeatIds.Distinct().Count() != createDto.SeatIds.Count)
+            {
+                throw new ValidationException("Danh sách ghế không được trùng lặp.");
+            }
+
+            var maxTickets = _configuration.GetValue<int>("SeatHoldPolicy:MaxSeatsPerBooking",
+                _configuration.GetValue<int>("BookingSettings:MaxTicketsPerOrder", 8));
+            if (createDto.SeatIds.Count > maxTickets)
+            {
+                throw new ValidationException($"Số lượng ghế vượt quá giới hạn tối đa ({maxTickets} ghế/đơn).");
+            }
+
+            // 1. Anti Seat Holding Abuse Policy Validation (Pre-lock check)
+            var policyValidation = await _seatHoldPolicyService.ValidateHoldRequestAsync(userId, createDto.ShowtimeId, createDto.SeatIds, cancellationToken);
+            if (!policyValidation.IsAllowed)
+            {
+                throw new SeatHoldPolicyException(
+                    policyValidation.ErrorCode ?? "SEAT_HOLD_REJECTED",
+                    policyValidation.Message ?? "Yêu cầu giữ ghế bị từ chối theo chính sách của hệ thống.",
+                    policyValidation.RestrictedUntil,
+                    policyValidation.RetryAfterSeconds,
+                    policyValidation.ActiveBookingId,
+                    policyValidation.ActiveBookingCode);
             }
 
             // 2. Validate Showtime exists and is active
@@ -165,45 +226,120 @@ namespace CinemaBooking.API.Services.Implementations
                 throw new NotFoundException($"Suất chiếu {createDto.ShowtimeId} không tồn tại.");
             }
 
-            if (showtime.StartTime < DateTime.UtcNow)
+            if (showtime.StartTime <= DateTime.UtcNow)
             {
                 throw new BusinessException("Không thể đặt vé cho suất chiếu đã bắt đầu hoặc đã qua.");
             }
+
+            // 3. Load seats metadata and verify hall ownership before holding
+            var seats = await _context.Seats
+                .Include(s => s.SeatType)
+                .Where(s => createDto.SeatIds.Contains(s.SeatId))
+                .ToListAsync(cancellationToken);
+
+            if (seats.Count != createDto.SeatIds.Count)
+            {
+                throw new ValidationException("Một hoặc nhiều mã ghế chọn không hợp lệ.");
+            }
+
+            if (seats.Any(s => s.HallId != showtime.HallId))
+            {
+                throw new ValidationException("Ghế đã chọn không thuộc phòng chiếu của suất chiếu này.");
+            }
+
+            // Anti-duplicate Pending Booking check: if user already has an active pending booking for the same seats, return it idempotently
+            var existingPendingBooking = await _context.Bookings
+                .Include(b => b.BookingSeats)
+                .Include(b => b.User)
+                .Include(b => b.Showtime).ThenInclude(s => s.Movie)
+                .Include(b => b.Showtime).ThenInclude(s => s.Hall).ThenInclude(h => h.Cinema)
+                .Where(b => b.UserId == userId 
+                         && b.ShowtimeId == createDto.ShowtimeId 
+                         && b.BookingStatus == BookingStatus.Pending.ToString() 
+                         && (b.ExpiresAt == null || b.ExpiresAt > DateTime.UtcNow))
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (existingPendingBooking != null)
+            {
+                var existingSeatIds = existingPendingBooking.BookingSeats.Select(bs => bs.SeatId).OrderBy(id => id).ToList();
+                var requestedSeatIds = createDto.SeatIds.OrderBy(id => id).ToList();
+                if (existingSeatIds.SequenceEqual(requestedSeatIds))
+                {
+                    _logger.LogInformation("Returning existing active Pending Booking {BookingId} for User {UserId}", existingPendingBooking.BookingId, userId);
+                    var existingDto = _mapper.Map<BookingDto>(existingPendingBooking);
+                    var existingResponse = MapToResponseDto(existingDto, null);
+                    existingResponse.PaymentUrl = $"/api/payments/retry?bookingId={existingPendingBooking.BookingId}&gateway=VietQR";
+                    var remainingSecs = (int)Math.Max(0, (existingPendingBooking.ExpiresAt.GetValueOrDefault(DateTime.UtcNow.AddMinutes(10)) - DateTime.UtcNow).TotalSeconds);
+                    return ApiResponse.Success(existingResponse, $"Đang có đơn đặt vé chờ thanh toán. Còn lại {remainingSecs} giây.");
+                }
+                else
+                {
+                    _logger.LogInformation("User {UserId} changed seat selection from [{OldSeats}] to [{NewSeats}]. Canceling old Pending Booking {BookingId}.",
+                        userId, string.Join(",", existingSeatIds), string.Join(",", requestedSeatIds), existingPendingBooking.BookingId);
+
+                    existingPendingBooking.BookingStatus = BookingStatus.Cancelled.ToString();
+                    _context.Bookings.Update(existingPendingBooking);
+                    await _context.SaveChangesAsync(cancellationToken);
+
+                    var removedSeatIds = existingSeatIds.Except(requestedSeatIds).ToList();
+                    if (removedSeatIds.Any())
+                    {
+                        await _seatLockService.UnlockBookingSeatsAsync(existingPendingBooking.BookingId, createDto.ShowtimeId, removedSeatIds, cancellationToken);
+                    }
+                    var keptSeatIds = existingSeatIds.Intersect(requestedSeatIds).ToList();
+                    if (keptSeatIds.Any())
+                    {
+                        await _seatLockService.RevertBookingSeatsToHoldAsync(existingPendingBooking.BookingId, createDto.ShowtimeId, keptSeatIds, userId.ToString(), createDto.SessionId ?? string.Empty, cancellationToken);
+                    }
+                }
+            }
+
+            var holdDuration = _configuration.GetValue<int>("SeatHoldPolicy:HoldDurationMinutes", 10);
 
             var cacheLockAcquired = await _seatLockService.LockMultipleSeatsAsync(
                 createDto.ShowtimeId, 
                 createDto.SeatIds, 
                 userId.ToString(), 
                 createDto.SessionId ?? string.Empty,
-                minutes: 5,
+                minutes: holdDuration,
                 cancellationToken
             );
 
             if (cacheLockAcquired == null || !cacheLockAcquired.Success)
             {
-                throw new BusinessException("Một hoặc nhiều ghế bạn chọn đã bị khóa bởi người dùng khác. Vui lòng chọn ghế khác.");
+                throw new BusinessException("Một hoặc nhiều ghế bạn chọn đã bị khóa bởi người dùng khác hoặc đã hết hạn giữ chỗ.");
+            }
+
+            var lockExpiresAt = cacheLockAcquired.ExpiredAt ?? DateTime.UtcNow.AddMinutes(holdDuration);
+            if (lockExpiresAt <= DateTime.UtcNow)
+            {
+                throw new BusinessException("Thời gian giữ ghế đã hết hạn. Vui lòng chọn lại ghế.");
             }
 
             // 4. Database Transaction for safe serialization checks to prevent double-booking
             using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+            Booking? booking = null;
+            bool isCommitted = false;
             try
             {
+                // Double check hold policy inside Serializable transaction to prevent race conditions and multi-tab attempts
+                var txPolicyCheck = await _seatHoldPolicyService.ValidateHoldRequestAsync(userId, createDto.ShowtimeId, createDto.SeatIds, cancellationToken);
+                if (!txPolicyCheck.IsAllowed)
+                {
+                    throw new SeatHoldPolicyException(
+                        txPolicyCheck.ErrorCode ?? "SEAT_HOLD_REJECTED",
+                        txPolicyCheck.Message ?? "Yêu cầu giữ ghế bị từ chối theo chính sách của hệ thống.",
+                        txPolicyCheck.RestrictedUntil,
+                        txPolicyCheck.RetryAfterSeconds,
+                        txPolicyCheck.ActiveBookingId,
+                        txPolicyCheck.ActiveBookingCode);
+                }
+
                 // Double-check seat availability in database
                 var seatAvailability = await ValidateSeatsAsync(createDto.ShowtimeId, createDto.SeatIds, userId.ToString(), cancellationToken);
                 if (!seatAvailability.IsSuccess)
                 {
                     throw new BusinessException(seatAvailability.Message);
-                }
-
-                // Load seats metadata
-                var seats = await _context.Seats
-                    .Include(s => s.SeatType)
-                    .Where(s => createDto.SeatIds.Contains(s.SeatId))
-                    .ToListAsync(cancellationToken);
-
-                if (seats.Count != createDto.SeatIds.Count)
-                {
-                    throw new ValidationException("Một hoặc nhiều mã ghế chọn không hợp lệ.");
                 }
 
                 // Calculate amounts
@@ -221,11 +357,12 @@ namespace CinemaBooking.API.Services.Implementations
                 foreach (var seat in seats)
                 {
                     decimal seatPrice = 0;
+                    string seatTypeName = seat.SeatType?.TypeName ?? "STANDARD";
                     if (pricingService != null)
                     {
                         var computeReq = new PricingComputeRequestDto
                         {
-                            SeatType = seat.SeatType?.TypeName ?? "STANDARD",
+                            SeatType = seatTypeName,
                             HallId = showtime.HallId,
                             MovieId = showtime.MovieId,
                             ShowtimeId = showtime.ShowtimeId
@@ -242,6 +379,13 @@ namespace CinemaBooking.API.Services.Implementations
                         seatPrice = showtime.Price?.Value ?? 80000m;
                     }
 
+                    // Đối với ghế đôi: Giá Pricing Engine là trọn gói cho cả cặp ghế đôi.
+                    // Chia 2 cho từng vị trí ghế vật lý để tổng tiền cả cặp đúng bằng giá ghế đôi.
+                    if (PricingService.IsCoupleSeat(seatTypeName))
+                    {
+                        seatPrice = seatPrice / 2m;
+                    }
+
                     subtotal += seatPrice;
 
                     bookingSeatsList.Add(new BookingSeat
@@ -251,7 +395,7 @@ namespace CinemaBooking.API.Services.Implementations
                     });
                 }
 
-                decimal serviceFee = seats.Any() ? 5000m : 0m;
+                decimal serviceFee = 0m;
                 decimal discountAmount = Math.Max(0, (subtotal + serviceFee) - totalCalculation.Data);
 
                 // Check and validate Loyalty Points redemption if requested
@@ -279,11 +423,32 @@ namespace CinemaBooking.API.Services.Implementations
                     finalTotalAmount = validateResult.Data.FinalTotalAmount;
                 }
 
+                // Check and validate Promotion if requested
+                Promotion? promotion = null;
+                if (!string.IsNullOrEmpty(createDto.PromoCode))
+                {
+                    promotion = await _context.Promotions
+                        .FirstOrDefaultAsync(p => p.PromoCode == createDto.PromoCode && p.IsActive && !p.IsDeleted, cancellationToken);
+
+                    if (promotion != null)
+                    {
+                        if (!promotion.AllowZeroPayment && finalTotalAmount <= 0)
+                        {
+                            throw new BusinessException("Mã giảm giá này không hỗ trợ thanh toán 0đ.");
+                        }
+
+                        if (promotion.MinimumPayableAmount.HasValue && finalTotalAmount < promotion.MinimumPayableAmount.Value)
+                        {
+                            throw new BusinessException($"Số tiền thanh toán sau giảm ({finalTotalAmount:N0}đ) chưa đạt mức tối thiểu {promotion.MinimumPayableAmount.Value:N0}đ.");
+                        }
+                    }
+                }
+
                 // Generate booking code
                 var bookingCodeResponse = await GenerateBookingCodeAsync(cancellationToken);
                 var bookingCode = bookingCodeResponse.Data;
 
-                var booking = new Booking
+                booking = new Booking
                 {
                     BookingCode = bookingCode,
                     UserId = userId,
@@ -291,10 +456,12 @@ namespace CinemaBooking.API.Services.Implementations
                     TotalAmount = finalTotalAmount,
                     ServiceFee = serviceFee,
                     DiscountAmount = discountAmount,
+                    PromotionId = promotion?.PromotionId,
                     PointsRedeemed = pointsRedeemed,
                     PointsDiscountAmount = pointsDiscountAmount,
                     BookingStatus = BookingStatus.Pending.ToString(),
                     CreatedAt = DateTime.UtcNow,
+                    ExpiresAt = lockExpiresAt,
                     BookingSeats = bookingSeatsList
                 };
 
@@ -302,6 +469,31 @@ namespace CinemaBooking.API.Services.Implementations
                 
                 // Save Booking first to generate the database-assigned BookingId identity value
                 await _context.SaveChangesAsync(cancellationToken);
+
+                // Transition seats from temporary selection to confirmed pending booking
+                var transitionResult = await _seatLockService.TransitionSeatsToBookingAsync(
+                    createDto.ShowtimeId,
+                    createDto.SeatIds,
+                    userId.ToString(),
+                    createDto.SessionId ?? string.Empty,
+                    booking.BookingId,
+                    cancellationToken
+                );
+
+                if (transitionResult == null || !transitionResult.Success)
+                {
+                    throw new BusinessException(transitionResult?.Message ?? "Không thể chuyển trạng thái ghế sang đơn đặt vé chờ thanh toán.");
+                }
+
+                // Record seat hold attempt for anti-abuse tracking
+                await _seatHoldPolicyService.RecordHoldCreatedAsync(
+                    userId,
+                    booking.BookingId,
+                    createDto.ShowtimeId,
+                    createDto.SeatIds,
+                    booking.CreatedAt,
+                    booking.ExpiresAt.Value,
+                    cancellationToken);
 
                 // Deduct points from user balance in DB if points were redeemed
                 if (pointsRedeemed.HasValue && pointsRedeemed.Value > 0)
@@ -311,20 +503,14 @@ namespace CinemaBooking.API.Services.Implementations
                 }
                 
                 // If promo applied, link it
-                if (!string.IsNullOrEmpty(createDto.PromoCode))
+                if (promotion != null)
                 {
-                    var promotion = await _context.Promotions
-                        .FirstOrDefaultAsync(p => p.PromoCode == createDto.PromoCode && p.IsActive && !p.IsDeleted, cancellationToken);
-
-                    if (promotion != null)
+                    var bookingPromo = new BookingPromotion
                     {
-                        var bookingPromo = new BookingPromotion
-                        {
-                            BookingId = booking.BookingId,
-                            PromotionId = promotion.PromotionId
-                        };
-                        await _context.BookingPromotions.AddAsync(bookingPromo, cancellationToken);
-                    }
+                        BookingId = booking.BookingId,
+                        PromotionId = promotion.PromotionId
+                    };
+                    await _context.BookingPromotions.AddAsync(bookingPromo, cancellationToken);
                 }
 
                 // Add Pending payment record using the generated BookingId
@@ -341,11 +527,19 @@ namespace CinemaBooking.API.Services.Implementations
                 // Save associated promotion links and payment records
                 await _context.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
+                isCommitted = true;
                 
                 _logger.LogInformation("Booking created successfully. Code: {BookingCode}, ID: {BookingId}", bookingCode, booking.BookingId);
 
-                // Broadcast SeatSelected realtime events via optimized SignalR helper
-                await BroadcastSeatLockedAsync(createDto.ShowtimeId, createDto.SeatIds, userId.ToString());
+                // Broadcast SeatSelected realtime events via optimized SignalR helper (non-blocking post-commit)
+                try
+                {
+                    await BroadcastSeatLockedAsync(createDto.ShowtimeId, createDto.SeatIds, userId.ToString());
+                }
+                catch (Exception bEx)
+                {
+                    _logger.LogWarning(bEx, "Failed to broadcast SeatLocked event for Showtime {ShowtimeId}", createDto.ShowtimeId);
+                }
 
                 // Resolve Payment URL dynamically if available
                 var paymentService = _serviceProvider.GetService(typeof(IPaymentService)) as IPaymentService;
@@ -368,43 +562,103 @@ namespace CinemaBooking.API.Services.Implementations
                 }
 
                 // Fetch final details
-                var savedBooking = await _context.Bookings
-                    .Include(b => b.User)
-                    .Include(b => b.BookingSeats).ThenInclude(bs => bs.Seat)
-                    .Include(b => b.Showtime).ThenInclude(s => s.Movie)
-                    .Include(b => b.Showtime).ThenInclude(s => s.Hall).ThenInclude(h => h.Cinema)
-                    .FirstOrDefaultAsync(b => b.BookingId == booking.BookingId, cancellationToken);
+                Booking? savedBooking = null;
+                try
+                {
+                    savedBooking = await _context.Bookings
+                        .Include(b => b.User)
+                        .Include(b => b.BookingSeats).ThenInclude(bs => bs.Seat).ThenInclude(s => s.SeatType)
+                        .Include(b => b.Showtime).ThenInclude(s => s.Movie)
+                        .Include(b => b.Showtime).ThenInclude(s => s.Hall).ThenInclude(h => h.Cinema)
+                        .FirstOrDefaultAsync(b => b.BookingId == booking.BookingId, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to fetch saved booking details for Booking {BookingId}", booking.BookingId);
+                }
 
                 var finalDto = _mapper.Map<BookingDto>(savedBooking ?? booking);
-                var response = MapToResponseDto(finalDto, savedBooking?.QRCodeUrl);
+                var response = MapToResponseDto(finalDto, null);
                 response.PaymentUrl = paymentUrl;
 
-                return ApiResponse.Success(response, "Đặt vé tạm thời thành công. Vui lòng thanh toán trong vòng 5 phút.");
+                return ApiResponse.Success(response, $"Đặt vé tạm thời thành công. Vui lòng thanh toán trong vòng {holdDuration} phút.");
             }
             catch (Exception ex)
             {
-                await transaction.RollbackAsync(cancellationToken);
-                await _seatLockService.UnlockMultipleSeatsAsync(createDto.ShowtimeId, createDto.SeatIds, userId.ToString(), createDto.SessionId ?? string.Empty);
-                _logger.LogError(ex, "Error occurred during booking creation. Rolling back transaction and releasing locks.");
+                if (isCommitted)
+                {
+                    _logger.LogError(ex, "Post-commit error in CreateBookingAsync for Booking ID: {BookingId}. Skipping rollback and seat unlock because transaction already committed.", booking?.BookingId);
+                    var fallbackDto = _mapper.Map<BookingDto>(booking);
+                    var fallbackResponse = MapToResponseDto(fallbackDto, null);
+                    fallbackResponse.PaymentUrl = $"/api/payments/retry?bookingId={booking?.BookingId}&gateway=VietQR";
+                    return ApiResponse.Success(fallbackResponse, $"Đặt vé tạm thời thành công. Vui lòng thanh toán trong vòng {holdDuration} phút.");
+                }
+
+                if (_context.Database.CurrentTransaction != null)
+                {
+                    try { await transaction.RollbackAsync(cancellationToken); } catch { /* ignore rollback failure */ }
+                }
+
+                if (booking != null)
+                {
+                    if (_context.Database.ProviderName?.Contains("InMemory", StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        try
+                        {
+                            _context.Bookings.Remove(booking);
+                            await _context.SaveChangesAsync(CancellationToken.None);
+                        }
+                        catch { /* ignore cleanup error */ }
+                    }
+                    else
+                    {
+                        try { _context.Entry(booking).State = EntityState.Detached; } catch { }
+                    }
+                }
+
+                // Compensation: safely clean up only seat locks belonging to this user/session
+                try
+                {
+                    await _seatLockService.UnlockMultipleSeatsAsync(
+                        createDto.ShowtimeId,
+                        createDto.SeatIds,
+                        userId.ToString(),
+                        createDto.SessionId ?? string.Empty,
+                        force: false,
+                        cancellationToken: cancellationToken
+                    );
+                }
+                catch (Exception compEx)
+                {
+                    _logger.LogWarning(compEx, "Compensation: failed to unlock seats after booking creation error for Showtime {ShowtimeId}", createDto.ShowtimeId);
+                }
+
+                _logger.LogError(ex, "Error occurred during booking creation. Rolled back transaction and compensated seat locks.");
                 throw;
             }
         }
 
         /// <summary>
-        /// Backward compatible confirmation endpoint. Calls ConfirmPaymentAsync internally.
+        /// Backward compatible confirmation endpoint. Calls ConfirmPaymentAsync internally with authorization checks.
         /// </summary>
-        public async Task<ApiResponse<BookingResponseDto>> ConfirmBookingAsync(BookingConfirmDto confirmDto, CancellationToken cancellationToken = default)
+        public async Task<ApiResponse<BookingResponseDto>> ConfirmBookingAsync(
+            BookingConfirmDto confirmDto, 
+            int? requestingUserId = null, 
+            bool isAdminOrStaff = false, 
+            CancellationToken cancellationToken = default)
         {
-            return await ConfirmPaymentAsync(confirmDto.BookingId, confirmDto.PaymentMethod, cancellationToken);
+            return await ConfirmPaymentAsync(confirmDto.BookingId, confirmDto.PaymentMethod, requestingUserId, isAdminOrStaff, cancellationToken);
         }
 
         /// <summary>
         /// Cancels a booking, releases database holds, and releases cache locks.
         /// </summary>
-        public async Task<ApiResponse<bool>> CancelBookingAsync(int bookingId, CancellationToken cancellationToken = default)
+        public async Task<ApiResponse<bool>> CancelBookingAsync(int bookingId, int? requestingUserId = null, CancellationToken cancellationToken = default)
         {
-            _logger.LogInformation("Cancelling Booking ID: {BookingId}", bookingId);
+            _logger.LogInformation("Cancelling Booking ID: {BookingId} requested by User: {UserId}", bookingId, requestingUserId);
+            _context.ChangeTracker.Clear();
             using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+            bool isCommitted = false;
             try
             {
                 var booking = await _context.Bookings
@@ -416,6 +670,13 @@ namespace CinemaBooking.API.Services.Implementations
                     throw new NotFoundException($"Booking with ID {bookingId} not found.");
                 }
 
+                // Verify ownership if requestingUserId is provided
+                if (requestingUserId.HasValue && booking.UserId != requestingUserId.Value)
+                {
+                    return ApiResponse.Fail<bool>("Bạn không có quyền hủy đơn đặt vé này.", "FORBIDDEN");
+                }
+
+                // Idempotency: if already Cancelled or Expired, return success safely
                 if (booking.BookingStatus == BookingStatus.Cancelled.ToString())
                 {
                     return ApiResponse.Success(true, "Vé đã ở trạng thái hủy trước đó.");
@@ -426,6 +687,22 @@ namespace CinemaBooking.API.Services.Implementations
                     return ApiResponse.Success(true, "Vé đã hết hạn và được giải phóng trước đó.");
                 }
 
+                // Disallow canceling Confirmed, Paid, or CheckedIn
+                if (booking.BookingStatus == BookingStatus.Confirmed.ToString() || 
+                    booking.BookingStatus == "Paid" || 
+                    booking.BookingStatus == "CheckedIn")
+                {
+                    return ApiResponse.Fail<bool>("Không thể hủy vé đã được thanh toán hoặc xác nhận. Vui lòng liên hệ quầy vé để được hỗ trợ.", "INVALID_STATUS");
+                }
+
+                // Check payment status: reject if any successful payment exists
+                var payments = await _context.Payments.Where(p => p.BookingId == bookingId).ToListAsync(cancellationToken);
+                var hasSuccessfulPayment = payments.Any(p => p.PaymentStatus == PaymentStatus.Success.ToString() || p.PaymentStatus == "Paid");
+                if (hasSuccessfulPayment)
+                {
+                    return ApiResponse.Fail<bool>("Đơn hàng đã có giao dịch thanh toán thành công, không thể tự hủy.", "ALREADY_PAID");
+                }
+
                 booking.BookingStatus = BookingStatus.Cancelled.ToString();
                 _context.Bookings.Update(booking);
 
@@ -434,26 +711,43 @@ namespace CinemaBooking.API.Services.Implementations
                 await loyaltyService.RefundRedeemedPointsAsync(booking.BookingId, cancellationToken);
 
                 // Cancel payments as well
-                var payments = await _context.Payments.Where(p => p.BookingId == bookingId).ToListAsync(cancellationToken);
                 foreach (var payment in payments)
                 {
                     payment.PaymentStatus = PaymentStatus.Cancelled.ToString();
                     _context.Payments.Update(payment);
                 }
 
+                // Record cancellation in SeatHoldPolicyService
+                await _seatHoldPolicyService.RecordHoldCancelledAsync(bookingId, cancellationToken);
+
                 await _context.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
+                isCommitted = true;
 
-                // Unlock seats and notify SignalR clients
-                var seatIds = booking.BookingSeats.Select(bs => bs.SeatId).ToList();
-                await _seatLockService.UnlockMultipleSeatsAsync(booking.ShowtimeId, seatIds, booking.UserId.ToString(), string.Empty, force: true);
-                await BroadcastSeatReleasedAsync(booking.ShowtimeId, seatIds);
+                // Unlock seats and notify SignalR clients via UnlockBookingSeatsAsync (defensive post-commit)
+                try
+                {
+                    var seatIds = booking.BookingSeats.Select(bs => bs.SeatId).ToList();
+                    var unlockResult = await _seatLockService.UnlockBookingSeatsAsync(booking.BookingId, booking.ShowtimeId, seatIds, cancellationToken);
+                    if (!unlockResult.Success)
+                    {
+                        _logger.LogWarning("CancelBooking: Seat lock release returned partial or mismatch for Booking ID {BookingId}. Failed seats: [{Failed}]",
+                            booking.BookingId, string.Join(",", unlockResult.FailedSeats));
+                    }
+                }
+                catch (Exception unlockEx)
+                {
+                    _logger.LogWarning(unlockEx, "CancelBooking: Error unlocking seats for Booking ID {BookingId}", booking.BookingId);
+                }
 
                 return ApiResponse.Success(true, "Hủy đặt vé thành công.");
             }
             catch (DbUpdateConcurrencyException)
             {
-                await transaction.RollbackAsync(cancellationToken);
+                if (!isCommitted && _context.Database.CurrentTransaction != null)
+                {
+                    try { await transaction.RollbackAsync(cancellationToken); } catch { }
+                }
                 _logger.LogWarning("Concurrency conflict detected while cancelling Booking ID {BookingId}. Checking if it's already cancelled or expired.", bookingId);
 
                 _context.ChangeTracker.Clear();
@@ -466,55 +760,208 @@ namespace CinemaBooking.API.Services.Implementations
             }
             catch (Exception ex)
             {
-                await transaction.RollbackAsync(cancellationToken);
+                if (!isCommitted && _context.Database.CurrentTransaction != null)
+                {
+                    try { await transaction.RollbackAsync(cancellationToken); } catch { }
+                }
+                if (isCommitted)
+                {
+                    _logger.LogError(ex, "Post-commit error in CancelBookingAsync for Booking ID {BookingId}. Cancellation already committed.", bookingId);
+                    return ApiResponse.Success(true, "Hủy đặt vé thành công.");
+                }
                 _logger.LogError(ex, "Error occurred during cancellation of Booking ID {BookingId}", bookingId);
                 throw;
             }
         }
 
         /// <summary>
-        /// Releases all expired pending bookings that exceeded the 5-minute threshold.
+        /// Reverts a Pending booking back to temporary hold so that user can re-select or modify seats without blocking.
+        /// Marks the booking as Cancelled in the database and reverts the seat locks in Redis/cache to TemporarySelection.
         /// </summary>
-        public async Task ReleaseExpiredBookingsAsync(CancellationToken cancellationToken = default)
+        public async Task<ApiResponse<bool>> RevertBookingToHoldAsync(int bookingId, string? sessionId, int? requestingUserId = null, CancellationToken cancellationToken = default)
         {
-            var threshold = DateTime.UtcNow.AddMinutes(-5);
-            _logger.LogInformation("Scanning for expired pending bookings created before {Threshold}", threshold);
+            _logger.LogInformation("Reverting Booking ID: {BookingId} to temporary hold. Requested by User: {UserId}, Session: {SessionId}",
+                bookingId, requestingUserId, sessionId);
 
-            // Fetch expired bookings
-            var expiredBookings = await _context.Bookings
+            var booking = await _context.Bookings
                 .Include(b => b.BookingSeats)
-                .Where(b => b.BookingStatus == BookingStatus.Pending.ToString() && b.CreatedAt < threshold)
-                .ToListAsync(cancellationToken);
+                .FirstOrDefaultAsync(b => b.BookingId == bookingId, cancellationToken);
 
-            if (!expiredBookings.Any()) return;
-
-            foreach (var booking in expiredBookings)
+            if (booking == null)
             {
-                _logger.LogInformation("Expiring Booking Code {BookingCode} (ID: {BookingId})", booking.BookingCode, booking.BookingId);
-                booking.BookingStatus = BookingStatus.Expired.ToString();
-                _context.Bookings.Update(booking);
+                return ApiResponse.Fail<bool>("Không tìm thấy đơn đặt vé.", "NOT_FOUND");
+            }
 
-                // Refund points redeemed for expired booking
-                var loyaltyService = _serviceProvider.GetRequiredService<ILoyaltyService>();
-                await loyaltyService.RefundRedeemedPointsAsync(booking.BookingId, cancellationToken);
+            if (requestingUserId.HasValue && booking.UserId != requestingUserId.Value)
+            {
+                return ApiResponse.Fail<bool>("Bạn không có quyền thao tác trên đơn đặt vé này.", "FORBIDDEN");
+            }
 
-                // Cancel payments
-                var payments = await _context.Payments.Where(p => p.BookingId == booking.BookingId).ToListAsync(cancellationToken);
-                foreach (var p in payments)
+            if (booking.BookingStatus != BookingStatus.Pending.ToString())
+            {
+                if (booking.BookingStatus == BookingStatus.Cancelled.ToString())
                 {
-                    p.PaymentStatus = PaymentStatus.Cancelled.ToString();
-                    _context.Payments.Update(p);
+                    return ApiResponse.Success(true, "Đơn đặt vé đã ở trạng thái hủy trước đó.");
+                }
+                return ApiResponse.Fail<bool>("Chỉ có thể quay lại chọn ghế khi đơn hàng đang chờ thanh toán.", "INVALID_STATUS");
+            }
+
+            // Mark booking as Cancelled
+            booking.BookingStatus = BookingStatus.Cancelled.ToString();
+            _context.Bookings.Update(booking);
+
+            var payments = await _context.Payments.Where(p => p.BookingId == bookingId).ToListAsync(cancellationToken);
+            foreach (var payment in payments)
+            {
+                if (payment.PaymentStatus != PaymentStatus.Success.ToString() && payment.PaymentStatus != "Paid")
+                {
+                    payment.PaymentStatus = PaymentStatus.Cancelled.ToString();
+                    _context.Payments.Update(payment);
                 }
             }
 
+            var loyaltyService = _serviceProvider.GetRequiredService<ILoyaltyService>();
+            await loyaltyService.RefundRedeemedPointsAsync(booking.BookingId, cancellationToken);
+
             await _context.SaveChangesAsync(cancellationToken);
 
-            // Release cache locks and notify SignalR clients
-            foreach (var booking in expiredBookings)
+            try
             {
                 var seatIds = booking.BookingSeats.Select(bs => bs.SeatId).ToList();
-                await _seatLockService.UnlockMultipleSeatsAsync(booking.ShowtimeId, seatIds, booking.UserId.ToString(), string.Empty, force: true);
-                await BroadcastSeatReleasedAsync(booking.ShowtimeId, seatIds);
+                var effectiveSessionId = !string.IsNullOrEmpty(sessionId) ? sessionId : booking.UserId.ToString();
+                var revertResult = await _seatLockService.RevertBookingSeatsToHoldAsync(
+                    booking.BookingId,
+                    booking.ShowtimeId,
+                    seatIds,
+                    booking.UserId.ToString(),
+                    effectiveSessionId,
+                    cancellationToken
+                );
+
+                if (!revertResult.Success)
+                {
+                    _logger.LogWarning("RevertBookingToHold: Seat lock revert returned warning for Booking ID {BookingId}. Message: {Msg}",
+                        booking.BookingId, revertResult.Message);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "RevertBookingToHold: Error reverting seat locks for Booking ID {BookingId}", booking.BookingId);
+            }
+
+            return ApiResponse.Success(true, "Quay lại chọn ghế thành công.");
+        }
+
+        /// <summary>
+        /// Releases all expired pending bookings that exceeded the 10-minute hold threshold.
+        /// </summary>
+        public async Task ReleaseExpiredBookingsAsync(CancellationToken cancellationToken = default)
+        {
+            var holdDuration = _configuration.GetValue<int>("SeatHoldPolicy:HoldDurationMinutes", 10);
+            var threshold = DateTime.UtcNow.AddMinutes(-holdDuration);
+            var now = DateTime.UtcNow;
+            _logger.LogInformation("Scanning for expired pending bookings created before {Threshold} or expired before {Now}", threshold, now);
+
+            // Fetch candidate expired booking IDs with AsNoTracking to avoid ChangeTracker caching issues
+            var candidateIds = await _context.Bookings
+                .AsNoTracking()
+                .Where(b => b.BookingStatus == BookingStatus.Pending.ToString() &&
+                            (b.ExpiresAt != null ? b.ExpiresAt <= now : b.CreatedAt < threshold))
+                .Select(b => b.BookingId)
+                .ToListAsync(cancellationToken);
+
+            if (!candidateIds.Any()) return;
+
+            foreach (var candidateId in candidateIds)
+            {
+                _context.ChangeTracker.Clear();
+                using var tx = await _context.Database.BeginTransactionAsync(cancellationToken);
+                try
+                {
+                    var booking = await _context.Bookings
+                        .Include(b => b.BookingSeats)
+                        .FirstOrDefaultAsync(b => b.BookingId == candidateId, cancellationToken);
+
+                    // Strictly check status is still Pending (prevent expiring Confirmed, Paid, CheckedIn, Cancelled)
+                    if (booking == null || booking.BookingStatus != BookingStatus.Pending.ToString())
+                    {
+                        await tx.RollbackAsync(cancellationToken);
+                        continue;
+                    }
+
+                    // Check if any payment was completed concurrently
+                    var hasPaidPayment = await _context.Payments
+                        .AnyAsync(p => p.BookingId == candidateId && (p.PaymentStatus == "Paid" || p.PaymentStatus == PaymentStatus.Success.ToString()), cancellationToken);
+                    if (hasPaidPayment)
+                    {
+                        _logger.LogWarning("ReleaseExpiredBookings: Skipping Booking ID {BookingId} because a successful payment was found.", candidateId);
+                        await tx.RollbackAsync(cancellationToken);
+                        continue;
+                    }
+
+                    // Verify it is still actually expired
+                    var isStillExpired = booking.ExpiresAt != null 
+                        ? booking.ExpiresAt <= DateTime.UtcNow 
+                        : booking.CreatedAt < DateTime.UtcNow.AddMinutes(-holdDuration);
+                    if (!isStillExpired)
+                    {
+                        await tx.RollbackAsync(cancellationToken);
+                        continue;
+                    }
+
+                    _logger.LogInformation("Expiring Booking Code {BookingCode} (ID: {BookingId})", booking.BookingCode, booking.BookingId);
+                    booking.BookingStatus = BookingStatus.Expired.ToString();
+                    _context.Bookings.Update(booking);
+
+                    // Cancel pending payments
+                    var payments = await _context.Payments.Where(p => p.BookingId == booking.BookingId).ToListAsync(cancellationToken);
+                    foreach (var p in payments)
+                    {
+                        p.PaymentStatus = PaymentStatus.Cancelled.ToString();
+                        _context.Payments.Update(p);
+                    }
+
+                    // Cancel payment transactions
+                    var txs = await _context.PaymentTransactions
+                        .Where(t => payments.Select(p => p.PaymentId).Contains(t.PaymentId))
+                        .ToListAsync(cancellationToken);
+                    foreach (var t in txs)
+                    {
+                        t.Status = "Expired";
+                        _context.PaymentTransactions.Update(t);
+                    }
+
+                    // Record violation in Anti Seat Holding Abuse engine
+                    await _seatHoldPolicyService.RecordHoldExpiredAsync(booking.BookingId, cancellationToken);
+
+                    // Refund points redeemed for expired booking
+                    var loyaltyService = _serviceProvider.GetRequiredService<ILoyaltyService>();
+                    await loyaltyService.RefundRedeemedPointsAsync(booking.BookingId, cancellationToken);
+
+                    await _context.SaveChangesAsync(cancellationToken);
+                    await tx.CommitAsync(cancellationToken);
+
+                    // Only after successful SQL commit, release cache locks and notify SignalR clients
+                    try
+                    {
+                        var seatIds = booking.BookingSeats.Select(bs => bs.SeatId).ToList();
+                        var unlockResult = await _seatLockService.UnlockBookingSeatsAsync(booking.BookingId, booking.ShowtimeId, seatIds, cancellationToken);
+                        if (!unlockResult.Success)
+                        {
+                            _logger.LogWarning("ReleaseExpiredBookings: Seat lock release returned partial or mismatch for expired Booking ID {BookingId}. Failed seats: [{Failed}]",
+                                booking.BookingId, string.Join(",", unlockResult.FailedSeats));
+                        }
+                    }
+                    catch (Exception unlockEx)
+                    {
+                        _logger.LogWarning(unlockEx, "ReleaseExpiredBookings: Error unlocking seats for expired Booking ID {BookingId}", booking.BookingId);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    try { await tx.RollbackAsync(cancellationToken); } catch { }
+                    _logger.LogError(ex, "Failed to expire pending booking ID {BookingId}", candidateId);
+                }
             }
         }
 
@@ -540,24 +987,28 @@ namespace CinemaBooking.API.Services.Implementations
                 return ApiResponse.Fail<bool>("Danh sách vị trí ghế trống.");
             }
 
-            // Lock hold threshold is 5 minutes
-            var holdThreshold = DateTime.UtcNow.AddMinutes(-5);
+            // Lock hold threshold is 10 minutes
+            var holdDuration = _configuration.GetValue<int>("SeatHoldPolicy:HoldDurationMinutes", 10);
+            var holdThreshold = DateTime.UtcNow.AddMinutes(-holdDuration);
+            var now = DateTime.UtcNow;
 
             var bookedSeatIds = await _context.BookingSeats
                 .AsNoTracking()
                 .Where(bs => bs.Booking.ShowtimeId == showtimeId &&
                              bs.Booking.BookingStatus != BookingStatus.Cancelled.ToString() &&
+                             bs.Booking.BookingStatus != BookingStatus.Expired.ToString() &&
                              (bs.Booking.BookingStatus == BookingStatus.Confirmed.ToString() || 
                               bs.Booking.BookingStatus == "Paid" || 
                               bs.Booking.BookingStatus == "CheckedIn" || 
-                              bs.Booking.CreatedAt > holdThreshold))
+                              (bs.Booking.BookingStatus == BookingStatus.Pending.ToString() && 
+                               (bs.Booking.ExpiresAt != null ? bs.Booking.ExpiresAt > now : bs.Booking.CreatedAt > holdThreshold))))
                 .Select(bs => bs.SeatId)
                 .ToListAsync(cancellationToken);
 
             var doubleBooked = seatIds.Intersect(bookedSeatIds).ToList();
             if (doubleBooked.Any())
             {
-                return ApiResponse.Fail<bool>($"Ghế số {string.Join(", ", doubleBooked)} đã bị khách hàng khác đặt hoặc đang giữ.");
+                return ApiResponse.Fail<bool>($"Ghế số {string.Join(", ", doubleBooked)} đã có người đặt hoặc đang được giữ chỗ trong một đơn hàng khác.");
             }
 
             return ApiResponse.Success(true);
@@ -599,11 +1050,12 @@ namespace CinemaBooking.API.Services.Implementations
             foreach (var seat in seats)
             {
                 decimal seatPrice = 0;
+                string seatTypeName = seat.SeatType?.TypeName ?? "STANDARD";
                 if (pricingService != null)
                 {
                     var computeReq = new PricingComputeRequestDto
                     {
-                        SeatType = seat.SeatType?.TypeName ?? "STANDARD",
+                        SeatType = seatTypeName,
                         HallId = showtime.HallId,
                         MovieId = showtime.MovieId,
                         ShowtimeId = showtime.ShowtimeId
@@ -620,33 +1072,45 @@ namespace CinemaBooking.API.Services.Implementations
                     seatPrice = showtime.Price?.Value ?? 80000m;
                 }
 
+                // Đối với ghế đôi: Giá Pricing Engine là trọn gói cho cả cặp ghế đôi.
+                // Chia 2 cho từng vị trí ghế vật lý để tổng tiền cả cặp đúng bằng giá ghế đôi.
+                if (PricingService.IsCoupleSeat(seatTypeName))
+                {
+                    seatPrice = seatPrice / 2m;
+                }
+
                 subtotal += seatPrice;
             }
 
-            decimal serviceFee = seatIds.Any() ? 5000m : 0m;
+            decimal serviceFee = 0m;
             decimal discount = 0;
 
             if (!string.IsNullOrEmpty(promoCode))
             {
-                var promotion = await _context.Promotions
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(p => p.PromoCode == promoCode && p.IsActive && !p.IsDeleted, cancellationToken);
-
-                if (promotion != null)
+                try
                 {
-                    var now = DateTime.UtcNow;
-                    if (now >= promotion.StartDate && now <= promotion.EndDate && promotion.CurrentUsage < promotion.MaxUsage)
+                    var promoService = _serviceProvider.GetRequiredService<IPromotionService>();
+                    var validateResult = await promoService.ValidatePromotionAsync(new PromotionValidateDto
                     {
-                        if (promotion.DiscountType == PromotionType.Percentage)
-                        {
-                            // In CGV style percentage, e.g. 10m is 10%, so divide by 100
-                            discount = subtotal * (promotion.DiscountValue / 100m);
-                        }
-                        else
-                        {
-                            discount = promotion.DiscountValue;
-                        }
+                        PromoCode = promoCode,
+                        UserId = null,
+                        OrderAmount = subtotal,
+                        ShowtimeId = showtimeId,
+                        SeatCount = seatIds.Count
+                    });
+
+                    if (validateResult.IsValid)
+                    {
+                        discount = validateResult.DiscountAmount;
                     }
+                    else
+                    {
+                        return ApiResponse.Fail<decimal>(validateResult.Message ?? "Mã khuyến mãi không hợp lệ.");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    return ApiResponse.Fail<decimal>(ex.Message);
                 }
             }
 
@@ -667,20 +1131,23 @@ namespace CinemaBooking.API.Services.Implementations
         /// <summary>
         /// Confirms booking and payment status, generating QR ticket and releasing cache locks.
         /// </summary>
-        public async Task<ApiResponse<BookingResponseDto>> ConfirmPaymentAsync(int bookingId, string paymentMethod, CancellationToken cancellationToken = default)
+        public async Task<ApiResponse<BookingResponseDto>> ConfirmPaymentAsync(
+            int bookingId, 
+            string paymentMethod, 
+            int? requestingUserId = null, 
+            bool isAdminOrStaff = false, 
+            CancellationToken cancellationToken = default)
         {
-            _logger.LogInformation("Processing payment confirmation for Booking ID: {BookingId} via {PaymentMethod}", bookingId, paymentMethod);
+            _logger.LogInformation("Processing payment confirmation for Booking ID: {BookingId} via {PaymentMethod} (Requested by User: {UserId}, IsAdminOrStaff: {IsAdminOrStaff})", 
+                bookingId, paymentMethod, requestingUserId, isAdminOrStaff);
             
-            // Accept only VietQR or Cash
-            if (paymentMethod != PaymentMethod.VietQR.ToString() && paymentMethod != PaymentMethod.Cash.ToString())
-            {
-                throw new ValidationException("Chỉ chấp nhận thanh toán qua VietQR hoặc Tiền mặt (Cash).");
-            }
-
+            _context.ChangeTracker.Clear();
             using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+            bool isCommitted = false;
+            Booking? booking = null;
             try
             {
-                var booking = await _context.Bookings
+                booking = await _context.Bookings
                     .Include(b => b.User)
                     .Include(b => b.BookingSeats).ThenInclude(bs => bs.Seat)
                     .Include(b => b.Showtime).ThenInclude(s => s.Movie)
@@ -692,39 +1159,130 @@ namespace CinemaBooking.API.Services.Implementations
                     throw new NotFoundException($"Booking with ID {bookingId} not found.");
                 }
 
-                if (booking.BookingStatus == BookingStatus.Confirmed.ToString() || booking.BookingStatus == "Paid")
+                // Idempotency: if already Confirmed, Paid, or CheckedIn, return existing state safely
+                if (booking.BookingStatus == BookingStatus.Confirmed.ToString() || booking.BookingStatus == "Paid" || booking.BookingStatus == "CheckedIn")
                 {
                     var existingDto = _mapper.Map<BookingDto>(booking);
                     return ApiResponse.Success(MapToResponseDto(existingDto, booking.QRCodeUrl), "Thanh toán đã được xác nhận trước đó.");
                 }
 
-                if (booking.BookingStatus == BookingStatus.Cancelled.ToString() || booking.BookingStatus == BookingStatus.Expired.ToString())
+                if (booking.BookingStatus == BookingStatus.Cancelled.ToString())
                 {
-                    throw new BusinessException("Không thể xác nhận thanh toán cho vé đã hủy hoặc hết hạn.");
+                    return ApiResponse.Fail<BookingResponseDto>("Không thể xác nhận thanh toán cho vé đã hủy.", "CANCELLED");
                 }
 
-                // Validate 5-minute timeout hold limit
-                if (booking.CreatedAt < DateTime.UtcNow.AddMinutes(-5))
+                if (booking.BookingStatus == BookingStatus.Expired.ToString())
                 {
-                    booking.BookingStatus = BookingStatus.Cancelled.ToString();
-                    _context.Bookings.Update(booking);
+                    return ApiResponse.Fail<BookingResponseDto>("Không thể xác nhận thanh toán cho vé đã hết hạn.", "EXPIRED");
+                }
 
-                    var paymentsCancel = await _context.Payments.Where(p => p.BookingId == booking.BookingId).ToListAsync(cancellationToken);
-                    foreach (var p in paymentsCancel)
+                // Authorization check: regular customers can only confirm their own bookings
+                if (requestingUserId.HasValue && !isAdminOrStaff && booking.UserId != requestingUserId.Value)
+                {
+                    return ApiResponse.Fail<BookingResponseDto>("Bạn không có quyền xác nhận đơn đặt vé này.", "FORBIDDEN");
+                }
+
+                bool isZeroPaymentBooking = booking.TotalAmount == 0;
+                bool isManualStaffConfirmation = false;
+
+                if (isZeroPaymentBooking)
+                {
+                    // If total amount is 0, verify that promotion allows zero payment
+                    var promo = booking.PromotionId.HasValue 
+                        ? await _context.Promotions.FirstOrDefaultAsync(p => p.PromotionId == booking.PromotionId.Value, cancellationToken)
+                        : null;
+                    if (promo == null || !promo.AllowZeroPayment)
                     {
-                        p.PaymentStatus = PaymentStatus.Cancelled.ToString();
-                        _context.Payments.Update(p);
+                        throw new BusinessException("Đơn hàng 0đ chỉ được xác nhận khi áp dụng chương trình khuyến mãi cho phép miễn phí hợp lệ.");
                     }
 
-                    await _context.SaveChangesAsync(cancellationToken);
-                    await transaction.CommitAsync(cancellationToken);
+                    if (paymentMethod != "Promotion" && paymentMethod != PaymentMethod.Cash.ToString() && paymentMethod != PaymentMethod.VietQR.ToString())
+                    {
+                        paymentMethod = "Promotion";
+                    }
+                }
+                else
+                {
+                    // Accept only VietQR or Cash for non-zero bookings
+                    if (paymentMethod != PaymentMethod.VietQR.ToString() && paymentMethod != PaymentMethod.Cash.ToString())
+                    {
+                        throw new ValidationException("Chỉ chấp nhận thanh toán qua VietQR hoặc Tiền mặt (Cash).");
+                    }
 
-                    // Release seats and notify clients
-                    var expiredSeatIds = booking.BookingSeats.Select(bs => bs.SeatId).ToList();
-                    await _seatLockService.UnlockMultipleSeatsAsync(booking.ShowtimeId, expiredSeatIds, booking.UserId.ToString(), string.Empty, force: true);
-                    await BroadcastSeatReleasedAsync(booking.ShowtimeId, expiredSeatIds);
+                    if (paymentMethod == PaymentMethod.Cash.ToString() && !isAdminOrStaff)
+                    {
+                        return ApiResponse.Fail<BookingResponseDto>("Chỉ nhân viên rạp mới có quyền xác nhận thanh toán bằng tiền mặt.", "FORBIDDEN");
+                    }
 
-                    throw new BusinessException("Giao dịch đặt vé đã hết thời hạn thanh toán (5 phút). Ghế đã được giải phóng.");
+                    // P0: Verify transaction evidence for VietQR payments
+                    var existingTx = await _context.PaymentTransactions
+                        .Where(pt => pt.Payment.BookingId == booking.BookingId && (pt.Status == "Paid" || pt.Status == "Success" || pt.ResponseCode == "00"))
+                        .OrderByDescending(pt => pt.PaymentTransactionId)
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                    var existingPaidPayment = await _context.Payments
+                        .Where(p => p.BookingId == booking.BookingId && (p.PaymentStatus == "Paid" || p.PaymentStatus == PaymentStatus.Success.ToString()))
+                        .FirstOrDefaultAsync(cancellationToken);
+
+                    bool hasValidTransactionEvidence = existingTx != null || existingPaidPayment != null;
+
+                    if (!hasValidTransactionEvidence)
+                    {
+                        if (!isAdminOrStaff)
+                        {
+                            // Regular customer cannot self-confirm VietQR without payment evidence
+                            return ApiResponse.Fail<BookingResponseDto>("Đơn đặt vé có phí phải được thanh toán qua ngân hàng hoặc được nhân viên xác nhận.", "PAYMENT_REQUIRED");
+                        }
+                        else
+                        {
+                            // P0: Differentiate staff manual confirmation
+                            isManualStaffConfirmation = true;
+                        }
+                    }
+                }
+
+                // Validate 10-minute timeout hold limit
+                var holdDuration = _configuration.GetValue<int>("SeatHoldPolicy:HoldDurationMinutes", 10);
+                var isExpired = booking.ExpiresAt != null 
+                    ? booking.ExpiresAt < DateTime.UtcNow 
+                    : booking.CreatedAt < DateTime.UtcNow.AddMinutes(-holdDuration);
+
+                if (isExpired)
+                {
+                    // If valid payment was already completed, do not expire
+                    var hasPaymentEvidence = await _context.Payments
+                        .AnyAsync(p => p.BookingId == booking.BookingId && (p.PaymentStatus == "Paid" || p.PaymentStatus == PaymentStatus.Success.ToString()), cancellationToken)
+                        || await _context.PaymentTransactions
+                        .AnyAsync(pt => pt.Payment.BookingId == booking.BookingId && (pt.Status == "Paid" || pt.Status == "Success"), cancellationToken);
+
+                    if (!hasPaymentEvidence && !isManualStaffConfirmation)
+                    {
+                        booking.BookingStatus = BookingStatus.Expired.ToString();
+                        _context.Bookings.Update(booking);
+
+                        var paymentsCancel = await _context.Payments.Where(p => p.BookingId == booking.BookingId).ToListAsync(cancellationToken);
+                        foreach (var p in paymentsCancel)
+                        {
+                            p.PaymentStatus = PaymentStatus.Cancelled.ToString();
+                            _context.Payments.Update(p);
+                        }
+
+                        // Record expired in SeatHoldPolicyService
+                        await _seatHoldPolicyService.RecordHoldExpiredAsync(booking.BookingId, cancellationToken);
+
+                        await _context.SaveChangesAsync(cancellationToken);
+                        await transaction.CommitAsync(cancellationToken);
+
+                        // Release seats and notify clients
+                        try
+                        {
+                            var expiredSeatIds = booking.BookingSeats.Select(bs => bs.SeatId).ToList();
+                            await _seatLockService.UnlockBookingSeatsAsync(booking.BookingId, booking.ShowtimeId, expiredSeatIds, cancellationToken);
+                        }
+                        catch { }
+
+                        return ApiResponse.Fail<BookingResponseDto>($"Giao dịch đặt vé đã hết thời hạn thanh toán ({holdDuration} phút). Ghế đã được giải phóng.", "EXPIRED");
+                    }
                 }
 
                 // Confirm booking status & generate local base64 QR Code
@@ -752,41 +1310,109 @@ namespace CinemaBooking.API.Services.Implementations
                     payment.PaymentDate = DateTime.UtcNow;
                     _context.Payments.Update(payment);
                 }
+                await _context.SaveChangesAsync(cancellationToken);
 
-                // Update Promotion usages
+                // P0: If manual confirmation by staff, record explicit audit and payment transaction
+                if (isManualStaffConfirmation)
+                {
+                    var staffTx = new PaymentTransaction
+                    {
+                        PaymentId = payment.PaymentId,
+                        TransactionReference = $"MANUAL-{booking.BookingCode}-{DateTime.UtcNow:yyyyMMddHHmmss}",
+                        GatewayName = paymentMethod == PaymentMethod.Cash.ToString() ? "Cash_StaffManual" : "VietQR_StaffManual",
+                        Amount = booking.TotalAmount,
+                        Status = "Paid",
+                        ResponseCode = "STAFF_MANUAL",
+                        ResponseMessage = $"Xác nhận thủ công bởi nhân viên (User ID: {requestingUserId?.ToString() ?? "Staff"}).",
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    await _context.PaymentTransactions.AddAsync(staffTx, cancellationToken);
+                    await _context.SaveChangesAsync(cancellationToken);
+                    _logger.LogInformation("Staff manual confirmation: User ID {UserId} confirmed booking {BookingCode} via {PaymentMethod}", requestingUserId, booking.BookingCode, paymentMethod);
+                }
+
+                // Update Promotion usages safely inside transaction
                 var promoLink = await _context.BookingPromotions.FirstOrDefaultAsync(bp => bp.BookingId == booking.BookingId, cancellationToken);
                 if (promoLink != null)
                 {
                     var promo = await _context.Promotions.FindAsync(new object[] { promoLink.PromotionId }, cancellationToken);
                     if (promo != null)
                     {
-                        promo.CurrentUsage++;
-                        _context.Promotions.Update(promo);
+                        if (_context.Database.IsRelational())
+                        {
+                            var affected = await _context.Database.ExecuteSqlRawAsync(
+                                "UPDATE Promotions SET CurrentUsage = CurrentUsage + 1 WHERE PromotionId = {0} AND (MaxUsage = 0 OR CurrentUsage < MaxUsage)",
+                                new object[] { promo.PromotionId },
+                                cancellationToken);
+                            if (affected == 0 && promo.MaxUsage > 0)
+                            {
+                                throw new BusinessException("Chương trình khuyến mãi đã đạt giới hạn lượt sử dụng.");
+                            }
+                        }
+                        else
+                        {
+                            if (promo.MaxUsage > 0 && promo.CurrentUsage >= promo.MaxUsage)
+                            {
+                                throw new BusinessException("Chương trình khuyến mãi đã đạt giới hạn lượt sử dụng.");
+                            }
+                            promo.CurrentUsage++;
+                            _context.Promotions.Update(promo);
+                        }
+
+                        // Record user promotion usage log
+                        var userPromo = new UserPromotion
+                        {
+                            UserId = booking.UserId,
+                            PromotionId = promo.PromotionId,
+                            IsUsed = true,
+                            UsedAt = DateTime.UtcNow
+                        };
+                        await _context.UserPromotions.AddAsync(userPromo, cancellationToken);
                     }
                 }
 
                 _context.Bookings.Update(booking);
                 await _context.SaveChangesAsync(cancellationToken);
 
+                // Record completed hold in SeatHoldPolicyService
+                await _seatHoldPolicyService.RecordHoldCompletedAsync(booking.BookingId, cancellationToken);
+
                 // Create pending earn loyalty points transaction
                 var loyaltyService = _serviceProvider.GetRequiredService<ILoyaltyService>();
                 await loyaltyService.CreatePendingEarnPointsAsync(booking.UserId, booking.BookingId, booking.TotalAmount, cancellationToken);
 
                 await transaction.CommitAsync(cancellationToken);
+                isCommitted = true;
 
                 _logger.LogInformation("Payment confirmed successfully for Booking ID: {BookingId}", bookingId);
 
-                // Release seats from cache lock and broadcast BookingConfirmed
-                var confirmedSeatIds = booking.BookingSeats.Select(bs => bs.SeatId).ToList();
-                await _seatLockService.UnlockMultipleSeatsAsync(booking.ShowtimeId, confirmedSeatIds, booking.UserId.ToString(), string.Empty, force: true);
-                await BroadcastBookingConfirmedAsync(booking.ShowtimeId, confirmedSeatIds);
+                // Release seats from cache lock and broadcast BookingConfirmed (defensive post-commit)
+                try
+                {
+                    var confirmedSeatIds = booking.BookingSeats.Select(bs => bs.SeatId).ToList();
+                    await _seatLockService.UnlockBookingSeatsAsync(booking.BookingId, booking.ShowtimeId, confirmedSeatIds, cancellationToken);
+                    await BroadcastBookingConfirmedAsync(booking.ShowtimeId, confirmedSeatIds);
+                }
+                catch (Exception postEx)
+                {
+                    _logger.LogWarning(postEx, "Failed to broadcast or unlock cache after payment confirmation for Booking ID {BookingId}", booking.BookingId);
+                }
 
                 var finalDto = _mapper.Map<BookingDto>(booking);
                 return ApiResponse.Success(MapToResponseDto(finalDto, booking.QRCodeUrl), "Thanh toán thành công. Vé đã được xác nhận.");
             }
             catch (Exception ex)
             {
-                await transaction.RollbackAsync(cancellationToken);
+                if (!isCommitted && _context.Database.CurrentTransaction != null)
+                {
+                    try { await transaction.RollbackAsync(cancellationToken); } catch { /* ignore rollback if already completed */ }
+                }
+                if (isCommitted)
+                {
+                    _logger.LogError(ex, "Post-commit error in ConfirmPaymentAsync for Booking ID {BookingId}. Returning confirmed response.", bookingId);
+                    var finalDto = _mapper.Map<BookingDto>(booking);
+                    return ApiResponse.Success(MapToResponseDto(finalDto, booking?.QRCodeUrl), "Thanh toán thành công. Vé đã được xác nhận.");
+                }
                 _logger.LogError(ex, "Error verifying payment for Booking ID: {BookingId}", bookingId);
                 throw;
             }
@@ -810,140 +1436,215 @@ namespace CinemaBooking.API.Services.Implementations
         {
             _logger.LogInformation("Applying discount to Booking ID: {BookingId}, PromoCode: {PromoCode}, Points: {Points}", bookingId, promoCode, pointsToRedeem);
 
-            var booking = await _context.Bookings
-                .Include(b => b.User)
-                .Include(b => b.BookingSeats).ThenInclude(bs => bs.Seat)
-                .Include(b => b.OrderCombos).ThenInclude(oc => oc.Combo)
-                .Include(b => b.Showtime).ThenInclude(s => s.Movie)
-                .Include(b => b.Showtime).ThenInclude(s => s.Hall).ThenInclude(h => h.Cinema)
-                .FirstOrDefaultAsync(b => b.BookingId == bookingId, cancellationToken);
-
-            if (booking == null)
+            using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+            bool isCommitted = false;
+            try
             {
-                throw new NotFoundException($"Booking with ID {bookingId} not found.");
-            }
+                var booking = await _context.Bookings
+                    .Include(b => b.User)
+                    .Include(b => b.BookingSeats).ThenInclude(bs => bs.Seat).ThenInclude(s => s.SeatType)
+                    .Include(b => b.OrderCombos).ThenInclude(oc => oc.Combo)
+                    .Include(b => b.Showtime).ThenInclude(s => s.Movie)
+                    .Include(b => b.Showtime).ThenInclude(s => s.Hall).ThenInclude(h => h.Cinema)
+                    .FirstOrDefaultAsync(b => b.BookingId == bookingId, cancellationToken);
 
-            if (booking.BookingStatus != BookingStatus.Pending.ToString())
-            {
-                throw new BusinessException("Chỉ có thể áp dụng mã giảm giá cho đơn hàng ở trạng thái Chờ thanh toán.");
-            }
-
-            // Refund any previously redeemed points for this booking to avoid double-charging
-            if (booking.PointsRedeemed.HasValue && booking.PointsRedeemed.Value > 0)
-            {
-                var loyaltyService = _serviceProvider.GetRequiredService<ILoyaltyService>();
-                await loyaltyService.RefundRedeemedPointsAsync(booking.BookingId, cancellationToken);
-                booking.PointsRedeemed = null;
-                booking.PointsDiscountAmount = null;
-            }
-
-            // Clear old promotions
-            booking.PromotionId = null;
-            booking.DiscountAmount = 0;
-            var oldPromoLinks = await _context.BookingPromotions.Where(bp => bp.BookingId == bookingId).ToListAsync(cancellationToken);
-            _context.BookingPromotions.RemoveRange(oldPromoLinks);
-
-            decimal seatSubtotal = booking.BookingSeats.Sum(bs => bs.UnitPrice);
-            decimal serviceFee = booking.BookingSeats.Any() ? 5000m : 0m;
-            decimal combosTotal = booking.OrderCombos.Sum(oc => oc.Price * oc.Quantity);
-            decimal baseTotal = seatSubtotal + serviceFee + combosTotal;
-
-            decimal promoDiscount = 0;
-            if (!string.IsNullOrEmpty(promoCode))
-            {
-                var promotion = await _context.Promotions
-                    .FirstOrDefaultAsync(p => p.PromoCode == promoCode && p.IsActive && !p.IsDeleted, cancellationToken);
-
-                if (promotion == null)
+                if (booking == null)
                 {
-                    throw new BusinessException("Mã khuyến mãi không tồn tại hoặc đã hết hạn.");
+                    throw new NotFoundException($"Booking with ID {bookingId} not found.");
                 }
 
-                var validateDto = new PromotionValidateDto
+                if (booking.BookingStatus != BookingStatus.Pending.ToString())
                 {
-                    PromoCode = promoCode,
-                    UserId = booking.UserId,
-                    OrderAmount = baseTotal,
-                    ShowtimeId = booking.ShowtimeId
-                };
-
-                var promoService = _serviceProvider.GetRequiredService<IPromotionService>();
-                var validateResult = await promoService.ValidatePromotionAsync(validateDto);
-                if (!validateResult.IsValid)
-                {
-                    throw new BusinessException(validateResult.Message);
+                    throw new BusinessException("Chỉ có thể áp dụng mã giảm giá cho đơn hàng ở trạng thái Chờ thanh toán.");
                 }
 
-                promoDiscount = validateResult.DiscountAmount;
-                booking.PromotionId = promotion.PromotionId;
-                booking.DiscountAmount = promoDiscount;
-
-                var bookingPromo = new BookingPromotion
+                if (booking.ExpiresAt.HasValue && booking.ExpiresAt.Value <= DateTime.UtcNow)
                 {
-                    BookingId = booking.BookingId,
-                    PromotionId = promotion.PromotionId
-                };
-                await _context.BookingPromotions.AddAsync(bookingPromo, cancellationToken);
-            }
-
-            decimal pointsDiscountAmount = 0;
-            if (pointsToRedeem.HasValue && pointsToRedeem.Value > 0)
-            {
-                var loyaltyService = _serviceProvider.GetRequiredService<ILoyaltyService>();
-                var validateResult = await loyaltyService.ValidateRedeemPointsAsync(booking.UserId, new LoyaltyRedeemValidateRequestDto
-                {
-                    ShowtimeId = booking.ShowtimeId,
-                    SeatIds = booking.BookingSeats.Select(bs => bs.SeatId).ToList(),
-                    PointsToRedeem = pointsToRedeem.Value
-                }, cancellationToken);
-
-                if (!validateResult.IsSuccess || !validateResult.Data.IsValid)
-                {
-                    throw new BusinessException(validateResult.Data?.Message ?? "Yêu cầu đổi điểm thành viên không hợp lệ.");
+                    throw new BusinessException("Đơn đặt vé đã hết thời hạn giữ chỗ. Vui lòng đặt lại vé.");
                 }
 
-                decimal remainingTotal = baseTotal - promoDiscount;
-                decimal maxAllowedDiscount = remainingTotal * 0.50m;
-                decimal requestedPointsDiscount = pointsToRedeem.Value * 1000m;
-
-                if (requestedPointsDiscount > maxAllowedDiscount)
+                var isPaid = await _context.Payments.AnyAsync(
+                    p => p.BookingId == bookingId && (p.PaymentStatus == "Paid" || p.PaymentStatus == PaymentStatus.Success.ToString()), 
+                    cancellationToken);
+                if (isPaid)
                 {
-                    int maxAllowedPoints = (int)Math.Floor(maxAllowedDiscount / 1000m);
-                    throw new BusinessException($"Số điểm sử dụng vượt quá giới hạn 50% giá trị đơn hàng còn lại. Tối đa có thể sử dụng {maxAllowedPoints} điểm.");
+                    throw new BusinessException("Đơn đặt vé đã được thanh toán, không thể thay đổi mã giảm giá.");
                 }
 
-                pointsDiscountAmount = requestedPointsDiscount;
-                booking.PointsRedeemed = pointsToRedeem.Value;
-                booking.PointsDiscountAmount = pointsDiscountAmount;
+                // Refund any previously redeemed points for this booking to avoid double-charging
+                if (booking.PointsRedeemed.HasValue && booking.PointsRedeemed.Value > 0)
+                {
+                    var loyaltyService = _serviceProvider.GetRequiredService<ILoyaltyService>();
+                    await loyaltyService.RefundRedeemedPointsAsync(booking.BookingId, cancellationToken);
+                    booking.PointsRedeemed = null;
+                    booking.PointsDiscountAmount = null;
+                }
 
-                await loyaltyService.RedeemPointsForBookingAsync(booking.UserId, booking.BookingId, pointsToRedeem.Value, cancellationToken);
+                // Clear old promotions
+                booking.PromotionId = null;
+                booking.DiscountAmount = 0;
+                var oldPromoLinks = await _context.BookingPromotions.Where(bp => bp.BookingId == bookingId).ToListAsync(cancellationToken);
+                _context.BookingPromotions.RemoveRange(oldPromoLinks);
+
+                decimal seatSubtotal = booking.BookingSeats.Sum(bs => bs.UnitPrice);
+                decimal serviceFee = 0m;
+                decimal combosTotal = booking.OrderCombos.Sum(oc => oc.Price * oc.Quantity);
+                decimal baseTotal = seatSubtotal + serviceFee + combosTotal;
+
+                Promotion? promotion = null;
+                decimal promoDiscount = 0;
+                if (!string.IsNullOrEmpty(promoCode))
+                {
+                    promotion = await _context.Promotions
+                        .FirstOrDefaultAsync(p => p.PromoCode == promoCode && p.IsActive && !p.IsDeleted, cancellationToken);
+
+                    if (promotion == null)
+                    {
+                        throw new BusinessException("Mã khuyến mãi không tồn tại hoặc đã hết hạn.");
+                    }
+
+                    decimal potentialPointsDiscount = (pointsToRedeem.HasValue && pointsToRedeem.Value > 0) ? (pointsToRedeem.Value * 1000m) : 0m;
+                    var validateDto = new PromotionValidateDto
+                    {
+                        PromoCode = promoCode,
+                        UserId = booking.UserId,
+                        OrderAmount = baseTotal,
+                        ShowtimeId = booking.ShowtimeId,
+                        SeatCount = booking.BookingSeats.Count,
+                        BookingId = booking.BookingId,
+                        PointsDiscountAmount = potentialPointsDiscount
+                    };
+
+                    var promoService = _serviceProvider.GetRequiredService<IPromotionService>();
+                    var validateResult = await promoService.ValidatePromotionAsync(validateDto);
+                    if (!validateResult.IsValid)
+                    {
+                        throw new BusinessException(validateResult.Message);
+                    }
+
+                    promoDiscount = validateResult.DiscountAmount;
+                    booking.PromotionId = promotion.PromotionId;
+                    booking.DiscountAmount = promoDiscount;
+
+                    var bookingPromo = new BookingPromotion
+                    {
+                        BookingId = booking.BookingId,
+                        PromotionId = promotion.PromotionId
+                    };
+                    await _context.BookingPromotions.AddAsync(bookingPromo, cancellationToken);
+                }
+
+                decimal pointsDiscountAmount = 0;
+                if (pointsToRedeem.HasValue && pointsToRedeem.Value > 0)
+                {
+                    var loyaltyService = _serviceProvider.GetRequiredService<ILoyaltyService>();
+                    var validateResult = await loyaltyService.ValidateRedeemPointsAsync(booking.UserId, new LoyaltyRedeemValidateRequestDto
+                    {
+                        ShowtimeId = booking.ShowtimeId,
+                        SeatIds = booking.BookingSeats.Select(bs => bs.SeatId).ToList(),
+                        PointsToRedeem = pointsToRedeem.Value
+                    }, cancellationToken);
+
+                    if (!validateResult.IsSuccess || !validateResult.Data.IsValid)
+                    {
+                        throw new BusinessException(validateResult.Data?.Message ?? "Yêu cầu đổi điểm thành viên không hợp lệ.");
+                    }
+
+                    decimal remainingTotal = baseTotal - promoDiscount;
+                    decimal maxAllowedDiscount = remainingTotal * 0.50m;
+                    decimal requestedPointsDiscount = pointsToRedeem.Value * 1000m;
+
+                    if (requestedPointsDiscount > maxAllowedDiscount)
+                    {
+                        int maxAllowedPoints = (int)Math.Floor(maxAllowedDiscount / 1000m);
+                        throw new BusinessException($"Số điểm sử dụng vượt quá giới hạn 50% giá trị đơn hàng còn lại. Tối đa có thể sử dụng {maxAllowedPoints} điểm.");
+                    }
+
+                    pointsDiscountAmount = requestedPointsDiscount;
+                    booking.PointsRedeemed = pointsToRedeem.Value;
+                    booking.PointsDiscountAmount = pointsDiscountAmount;
+
+                    await loyaltyService.RedeemPointsForBookingAsync(booking.UserId, booking.BookingId, pointsToRedeem.Value, cancellationToken);
+                }
+
+                decimal finalPayable = baseTotal - promoDiscount - pointsDiscountAmount;
+                if (promotion != null)
+                {
+                    if (!promotion.AllowZeroPayment && finalPayable <= 0)
+                    {
+                        throw new BusinessException("Mã giảm giá này không hỗ trợ thanh toán 0đ.");
+                    }
+
+                    if (promotion.MinimumPayableAmount.HasValue && finalPayable < promotion.MinimumPayableAmount.Value)
+                    {
+                        throw new BusinessException($"Số tiền thanh toán sau giảm ({finalPayable:N0}đ) chưa đạt mức tối thiểu {promotion.MinimumPayableAmount.Value:N0}đ.");
+                    }
+                }
+
+                booking.TotalAmount = Math.Max(0, finalPayable);
+
+                var payment = await _context.Payments.FirstOrDefaultAsync(p => p.BookingId == booking.BookingId && p.PaymentStatus == PaymentStatus.Pending.ToString(), cancellationToken);
+                booking.QRCodeUrl = null;
+
+                if (booking.TotalAmount <= 0)
+                {
+                    if (payment != null)
+                    {
+                        payment.Amount = 0;
+                        payment.PaymentMethod = "Promotion";
+                        _context.Payments.Update(payment);
+                    }
+                }
+                else
+                {
+                    if (payment != null)
+                    {
+                        payment.Amount = booking.TotalAmount;
+                        payment.PaymentMethod = "VietQR";
+                        _context.Payments.Update(payment);
+                    }
+                }
+
+                if (payment != null)
+                {
+                    var tx = await _context.PaymentTransactions
+                        .FirstOrDefaultAsync(t => t.PaymentId == payment.PaymentId && t.Status == "Pending", cancellationToken);
+                    if (tx != null)
+                    {
+                        tx.Amount = booking.TotalAmount;
+                        _context.PaymentTransactions.Update(tx);
+                    }
+                }
+
+                _context.Bookings.Update(booking);
+                await _context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                isCommitted = true;
+
+                var bookingDto = _mapper.Map<BookingDto>(booking);
+                var response = MapToResponseDto(bookingDto, null);
+
+                // Fetch final combos list
+                response.Combos = booking.OrderCombos.Select(oc => new OrderComboDto
+                {
+                    ComboId = oc.ComboId,
+                    ComboName = oc.Combo != null ? oc.Combo.Name : _context.Combos.Find(oc.ComboId)?.Name ?? "Combo",
+                    Quantity = oc.Quantity,
+                    Price = oc.Price
+                }).ToList();
+
+                return ApiResponse.Success(response, "Áp dụng giảm giá thành công.");
             }
-
-            booking.TotalAmount = Math.Max(0, baseTotal - promoDiscount - pointsDiscountAmount);
-
-            var payment = await _context.Payments.FirstOrDefaultAsync(p => p.BookingId == booking.BookingId && p.PaymentStatus == PaymentStatus.Pending.ToString(), cancellationToken);
-            if (payment != null)
+            catch (Exception ex)
             {
-                payment.Amount = booking.TotalAmount;
-                _context.Payments.Update(payment);
+                if (!isCommitted && _context.Database.CurrentTransaction != null)
+                {
+                    try { await transaction.RollbackAsync(cancellationToken); } catch { }
+                }
+                _context.ChangeTracker.Clear();
+                _logger.LogError(ex, "Error applying discount to Booking ID: {BookingId}", bookingId);
+                throw;
             }
-
-            _context.Bookings.Update(booking);
-            await _context.SaveChangesAsync(cancellationToken);
-
-            var bookingDto = _mapper.Map<BookingDto>(booking);
-            var response = MapToResponseDto(bookingDto, booking.QRCodeUrl);
-
-            // Fetch final combos list
-            response.Combos = booking.OrderCombos.Select(oc => new OrderComboDto
-            {
-                ComboId = oc.ComboId,
-                ComboName = oc.Combo != null ? oc.Combo.Name : _context.Combos.Find(oc.ComboId)?.Name ?? "Combo",
-                Quantity = oc.Quantity,
-                Price = oc.Price
-            }).ToList();
-
-            return ApiResponse.Success(response, "Áp dụng giảm giá thành công.");
         }
 
         #endregion
@@ -1059,6 +1760,200 @@ namespace CinemaBooking.API.Services.Implementations
             }
         }
 
+        private static string CleanBookingCodeOrId(string codeOrId)
+        {
+            if (string.IsNullOrWhiteSpace(codeOrId))
+            {
+                return string.Empty;
+            }
+
+            var trimmed = codeOrId.Trim();
+            try
+            {
+                trimmed = System.Net.WebUtility.UrlDecode(trimmed);
+                if (trimmed.Contains('%'))
+                {
+                    trimmed = System.Net.WebUtility.UrlDecode(trimmed);
+                }
+            }
+            catch { }
+
+            var match = System.Text.RegularExpressions.Regex.Match(
+                trimmed,
+                @"(?:/booking/|[?&](?:code|bookingId|id)=)([^/?&#\s]+)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase
+            );
+
+            if (match.Success)
+            {
+                return match.Groups[1].Value.Trim();
+            }
+
+            if (trimmed.Contains("/booking/", StringComparison.OrdinalIgnoreCase))
+            {
+                var parts = trimmed.Split(new[] { "/booking/", "/Booking/" }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length > 1)
+                {
+                    return parts[^1].Trim().Split(new[] { '?', '/', '#', '&' }, StringSplitOptions.RemoveEmptyEntries)[0];
+                }
+            }
+
+            return trimmed;
+        }
+
+        /// <summary>
+        /// Verifies a booking by either its ID or its BookingCode for ticket scanning.
+        /// </summary>
+        public async Task<ApiResponse<BookingResponseDto>> VerifyBookingByCodeAsync(string codeOrId, CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrWhiteSpace(codeOrId))
+            {
+                throw new BusinessException("Mã vé không được để trống.");
+            }
+
+            var trimmed = CleanBookingCodeOrId(codeOrId);
+
+            var isNumeric = int.TryParse(trimmed, out int parsedId);
+
+            var query = _context.Bookings
+                .Include(b => b.User)
+                .Include(b => b.BookingSeats).ThenInclude(bs => bs.Seat).ThenInclude(s => s.SeatType)
+                .Include(b => b.Showtime).ThenInclude(s => s.Movie)
+                .Include(b => b.Showtime).ThenInclude(s => s.Hall).ThenInclude(h => h.Cinema)
+                .Include(b => b.OrderCombos).ThenInclude(oc => oc.Combo)
+                .AsNoTracking();
+
+            Booking? booking = null;
+            if (isNumeric)
+            {
+                booking = await query.FirstOrDefaultAsync(b => b.BookingId == parsedId, cancellationToken);
+            }
+
+            if (booking == null)
+            {
+                booking = await query.FirstOrDefaultAsync(b => b.BookingCode.ToLower() == trimmed.ToLower(), cancellationToken);
+            }
+
+            if (booking == null)
+            {
+                throw new NotFoundException($"Không tìm thấy thông tin vé với mã: {codeOrId}");
+            }
+
+            var dto = _mapper.Map<BookingDto>(booking);
+            var response = MapToResponseDto(dto, booking.QRCodeUrl);
+            if (booking.OrderCombos != null && booking.OrderCombos.Any())
+            {
+                response.Combos = booking.OrderCombos.Select(oc => new OrderComboDto
+                {
+                    ComboId = oc.ComboId,
+                    ComboName = oc.Combo != null ? oc.Combo.Name : _context.Combos.Find(oc.ComboId)?.Name ?? "Combo",
+                    Quantity = oc.Quantity,
+                    Price = oc.Price
+                }).ToList();
+            }
+
+            string message = booking.BookingStatus switch
+            {
+                "CheckedIn" => "VÉ ĐÃ ĐƯỢC CHECK-IN/SỬ DỤNG TRƯỚC ĐÓ!",
+                "Confirmed" or "Paid" => "VÉ HỢP LỆ. SẴN SÀNG VÀO PHÒNG CHIẾU!",
+                "Pending" => "VÉ CHƯA ĐƯỢC THANH TOÁN (PENDING)!",
+                "Cancelled" or "Expired" => "VÉ NÀY ĐÃ BỊ HỦY HOẶC HẾT HẠN!",
+                _ => $"Trạng thái vé: {booking.BookingStatus}"
+            };
+
+            return ApiResponse.Success(response, message);
+        }
+
+        /// <summary>
+        /// Performs check-in for a ticket using either BookingId or BookingCode.
+        /// </summary>
+        public async Task<ApiResponse<BookingResponseDto>> CheckInByCodeAsync(string codeOrId, CancellationToken cancellationToken = default)
+        {
+            if (string.IsNullOrWhiteSpace(codeOrId))
+            {
+                throw new BusinessException("Mã vé không được để trống.");
+            }
+
+            var trimmed = CleanBookingCodeOrId(codeOrId);
+
+            var isNumeric = int.TryParse(trimmed, out int parsedId);
+
+            using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+            try
+            {
+                var query = _context.Bookings
+                    .Include(b => b.User)
+                    .Include(b => b.BookingSeats).ThenInclude(bs => bs.Seat)
+                    .Include(b => b.Showtime).ThenInclude(s => s.Movie)
+                    .Include(b => b.Showtime).ThenInclude(s => s.Hall).ThenInclude(h => h.Cinema)
+                    .Include(b => b.OrderCombos).ThenInclude(oc => oc.Combo);
+
+                Booking? booking = null;
+                if (isNumeric)
+                {
+                    booking = await query.FirstOrDefaultAsync(b => b.BookingId == parsedId, cancellationToken);
+                }
+
+                if (booking == null)
+                {
+                    booking = await query.FirstOrDefaultAsync(b => b.BookingCode.ToLower() == trimmed.ToLower(), cancellationToken);
+                }
+
+                if (booking == null)
+                {
+                    throw new NotFoundException($"Không tìm thấy vé với mã: {codeOrId}");
+                }
+
+                if (booking.BookingStatus == "CheckedIn")
+                {
+                    throw new BusinessException("Vé này đã được check-in/sử dụng trước đó!");
+                }
+
+                if (booking.BookingStatus != "Confirmed" && booking.BookingStatus != "Paid")
+                {
+                    throw new BusinessException($"Không thể check-in vé chưa thanh toán (Trạng thái: {booking.BookingStatus}).");
+                }
+
+                booking.BookingStatus = "CheckedIn";
+                _context.Bookings.Update(booking);
+                await _context.SaveChangesAsync(cancellationToken);
+
+                try
+                {
+                    var loyaltyService = _serviceProvider.GetRequiredService<ILoyaltyService>();
+                    await loyaltyService.CompleteEarnPointsAsync(booking.BookingId, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to complete loyalty points for booking {BookingId}", booking.BookingId);
+                }
+
+                await transaction.CommitAsync(cancellationToken);
+
+                _logger.LogInformation("Booking {BookingCode} (ID: {BookingId}) checked in successfully.", booking.BookingCode, booking.BookingId);
+
+                var finalDto = _mapper.Map<BookingDto>(booking);
+                var response = MapToResponseDto(finalDto, booking.QRCodeUrl);
+                if (booking.OrderCombos != null && booking.OrderCombos.Any())
+                {
+                    response.Combos = booking.OrderCombos.Select(oc => new OrderComboDto
+                    {
+                        ComboId = oc.ComboId,
+                        ComboName = oc.Combo != null ? oc.Combo.Name : _context.Combos.Find(oc.ComboId)?.Name ?? "Combo",
+                        Quantity = oc.Quantity,
+                        Price = oc.Price
+                    }).ToList();
+                }
+
+                return ApiResponse.Success(response, "Check-in vé thành công! Chúc quý khách xem phim vui vẻ.");
+            }
+            catch (Exception ex)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                _logger.LogError(ex, "Error checking in booking code/id {CodeOrId}", codeOrId);
+                throw;
+            }
+        }
 
         #region QR Generator
 
@@ -1072,7 +1967,7 @@ namespace CinemaBooking.API.Services.Implementations
                 using var qrGenerator = new QRCodeGenerator();
                 using var qrCodeData = qrGenerator.CreateQrCode(text, QRCodeGenerator.ECCLevel.Q);
                 using var qrCode = new PngByteQRCode(qrCodeData);
-                byte[] qrCodeBytes = qrCode.GetGraphic(20);
+                byte[] qrCodeBytes = qrCode.GetGraphic(5);
                 return "data:image/png;base64," + Convert.ToBase64String(qrCodeBytes);
             }
             catch (Exception ex)
@@ -1086,31 +1981,22 @@ namespace CinemaBooking.API.Services.Implementations
 
         #region Private Helpers
 
-        private BookingResponseDto MapToResponseDto(BookingDto dto, string? qrCodeUrl)
+        private BookingResponseDto MapToResponseDto(BookingDto dto, string? qrCodeUrl, bool generateQrIfMissing = true)
         {
-            return new BookingResponseDto
-            {
-                BookingId = dto.BookingId,
-                BookingCode = dto.BookingCode,
-                UserId = dto.UserId,
-                UserEmail = dto.UserEmail,
-                ShowtimeId = dto.ShowtimeId,
-                MovieTitle = dto.MovieTitle,
-                StartTime = dto.StartTime,
-                HallName = dto.HallName,
-                CinemaName = dto.CinemaName,
-                TotalAmount = dto.TotalAmount,
-                ServiceFee = dto.ServiceFee,
-                DiscountAmount = dto.DiscountAmount,
-                BookingStatus = dto.BookingStatus,
-                CreatedAt = dto.CreatedAt,
-                QRCodeUrl = string.IsNullOrEmpty(qrCodeUrl) ? GenerateBase64QRCode(dto.BookingCode) : qrCodeUrl,
-                Seats = dto.Seats,
-                PaymentUrl = $"/api/payments/retry?bookingId={dto.BookingId}&gateway=VietQR",
-                MoviePosterUrl = dto.MoviePosterUrl,
-                MovieBannerUrl = dto.MovieBannerUrl,
-                MovieDuration = dto.MovieDuration
-            };
+            var res = _mapper.Map<BookingResponseDto>(dto);
+            bool isConfirmedOrPaid = dto.BookingStatus == BookingStatus.Confirmed.ToString() 
+                                  || dto.BookingStatus == "Paid" 
+                                  || dto.BookingStatus == "CheckedIn";
+
+            res.QRCodeUrl = isConfirmedOrPaid
+                ? (!string.IsNullOrEmpty(qrCodeUrl) ? qrCodeUrl : (generateQrIfMissing ? GenerateBase64QRCode(dto.BookingCode) : null))
+                : null;
+
+            res.PaymentUrl = (dto.BookingStatus == BookingStatus.Pending.ToString() && dto.TotalAmount > 0)
+                ? $"/api/payments/retry?bookingId={dto.BookingId}&gateway=VietQR"
+                : null;
+
+            return res;
         }
 
         #endregion
