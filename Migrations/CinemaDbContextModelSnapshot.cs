@@ -50,6 +50,181 @@ namespace CinemaBooking.API.Migrations
                     b.ToTable("OutboxEvents");
                 });
 
+            modelBuilder.Entity("CinemaBooking.API.Models.AIChat.AIChatMessage", b =>
+                {
+                    b.Property<int>("MessageId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("MessageId"));
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int>("SessionId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ToolCallId")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("ToolName")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("ToolPayloadJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("MessageId");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.HasIndex("SessionId");
+
+                    b.ToTable("AIChatMessages", (string)null);
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.AIChat.AIChatSession", b =>
+                {
+                    b.Property<int>("SessionId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("SessionId"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GuestTokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("SessionCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Title")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("SessionId");
+
+                    b.HasIndex("GuestTokenHash");
+
+                    b.HasIndex("SessionCode")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("AIChatSessions", (string)null);
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.AIChat.AIChatToolLog", b =>
+                {
+                    b.Property<int>("LogId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("LogId"));
+
+                    b.Property<string>("ArgumentsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("ExecutedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("ExecutionDurationMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("IsSuccess")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ResultJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("SessionId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ToolName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("LogId");
+
+                    b.HasIndex("ExecutedAt");
+
+                    b.HasIndex("SessionId");
+
+                    b.ToTable("AIChatToolLogs", (string)null);
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.AIChat.AIKnowledgeArticle", b =>
+                {
+                    b.Property<int>("ArticleId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("ArticleId"));
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Keywords")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("ArticleId");
+
+                    b.HasIndex("Category");
+
+                    b.HasIndex("IsActive");
+
+                    b.ToTable("AIKnowledgeArticles", (string)null);
+                });
+
             modelBuilder.Entity("CinemaBooking.API.Models.Bookings.Booking", b =>
                 {
                     b.Property<int>("BookingId")
@@ -842,7 +1017,7 @@ namespace CinemaBooking.API.Migrations
                             CinemaName = "Cinema 1",
                             CityId = 1,
                             ClosingTime = "23:00",
-                            CreatedAt = new DateTime(2026, 11, 12, 5, 53, 13, 255, DateTimeKind.Utc).AddTicks(169),
+                            CreatedAt = new DateTime(2026, 11, 18, 6, 56, 50, 663, DateTimeKind.Utc).AddTicks(8412),
                             IsDeleted = false,
                             OpeningTime = "08:00",
                             Status = "Active"
@@ -854,7 +1029,7 @@ namespace CinemaBooking.API.Migrations
                             CinemaName = "Cinema 2",
                             CityId = 2,
                             ClosingTime = "23:00",
-                            CreatedAt = new DateTime(2026, 11, 12, 5, 53, 13, 255, DateTimeKind.Utc).AddTicks(173),
+                            CreatedAt = new DateTime(2026, 11, 18, 6, 56, 50, 663, DateTimeKind.Utc).AddTicks(8416),
                             IsDeleted = false,
                             OpeningTime = "08:00",
                             Status = "Active"
@@ -1398,21 +1573,21 @@ namespace CinemaBooking.API.Migrations
                         new
                         {
                             GenreId = 1,
-                            CreatedAt = new DateTime(2026, 11, 12, 5, 53, 13, 255, DateTimeKind.Utc).AddTicks(43),
+                            CreatedAt = new DateTime(2026, 11, 18, 6, 56, 50, 663, DateTimeKind.Utc).AddTicks(8338),
                             GenreName = "Action",
                             IsDeleted = false
                         },
                         new
                         {
                             GenreId = 2,
-                            CreatedAt = new DateTime(2026, 11, 12, 5, 53, 13, 255, DateTimeKind.Utc).AddTicks(50),
+                            CreatedAt = new DateTime(2026, 11, 18, 6, 56, 50, 663, DateTimeKind.Utc).AddTicks(8343),
                             GenreName = "Comedy",
                             IsDeleted = false
                         },
                         new
                         {
                             GenreId = 3,
-                            CreatedAt = new DateTime(2026, 11, 12, 5, 53, 13, 255, DateTimeKind.Utc).AddTicks(52),
+                            CreatedAt = new DateTime(2026, 11, 18, 6, 56, 50, 663, DateTimeKind.Utc).AddTicks(8344),
                             GenreName = "Drama",
                             IsDeleted = false
                         });
@@ -2691,6 +2866,38 @@ namespace CinemaBooking.API.Migrations
                     b.ToTable("MovieMovieFormats", (string)null);
                 });
 
+            modelBuilder.Entity("CinemaBooking.API.Models.AIChat.AIChatMessage", b =>
+                {
+                    b.HasOne("CinemaBooking.API.Models.AIChat.AIChatSession", "Session")
+                        .WithMany("Messages")
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Session");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.AIChat.AIChatSession", b =>
+                {
+                    b.HasOne("CinemaBooking.API.Models.Users.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.AIChat.AIChatToolLog", b =>
+                {
+                    b.HasOne("CinemaBooking.API.Models.AIChat.AIChatSession", "Session")
+                        .WithMany("ToolLogs")
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Session");
+                });
+
             modelBuilder.Entity("CinemaBooking.API.Models.Bookings.Booking", b =>
                 {
                     b.HasOne("CinemaBooking.API.Models.Promotions.Promotion", "Promotion")
@@ -3340,6 +3547,13 @@ namespace CinemaBooking.API.Migrations
                         .HasForeignKey("MovieId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("CinemaBooking.API.Models.AIChat.AIChatSession", b =>
+                {
+                    b.Navigation("Messages");
+
+                    b.Navigation("ToolLogs");
                 });
 
             modelBuilder.Entity("CinemaBooking.API.Models.Bookings.Booking", b =>

@@ -76,11 +76,12 @@ namespace CinemaBooking.API.Services.Implementations
                 query = query.IgnoreQueryFilters();
             }
 
-            // Search by Title
+            // Search by Title or Genre
             if (!string.IsNullOrEmpty(queryParams.SearchTerm))
             {
                 var search = queryParams.SearchTerm.ToLower();
-                query = query.Where(m => m.Title.ToLower().Contains(search));
+                query = query.Where(m => m.Title.ToLower().Contains(search) || 
+                                         (m.Genre != null && m.Genre.GenreName.ToLower().Contains(search)));
             }
 
             // Filter by Genre

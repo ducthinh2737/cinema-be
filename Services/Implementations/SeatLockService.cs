@@ -161,14 +161,8 @@ if sessionRaw then
                 local pttl = redis.call('pttl', sKey)
                 if pttl > 0 then
                     local sData = cjson.decode(sRaw)
-                    local owns = false
-                    if sData.SessionId and sData.SessionId ~= '' and sData.UserId and sData.UserId ~= '' then
-                        owns = (sessionId ~= '' and sData.SessionId == sessionId) and (userId ~= '' and sData.UserId == userId)
-                    elseif sData.SessionId and sData.SessionId ~= '' then
-                        owns = (sessionId ~= '' and sData.SessionId == sessionId)
-                    elseif sData.UserId and sData.UserId ~= '' then
-                        owns = (userId ~= '' and sData.UserId == userId)
-                    end
+                    local owns = (userId ~= '' and sData.UserId and sData.UserId ~= '' and sData.UserId == userId) or
+                                 (sessionId ~= '' and sData.SessionId and sData.SessionId ~= '' and sData.SessionId == sessionId)
                     if owns and not activeSessionSeatsMap[tostring(sId)] then
                         activeSessionSeatsMap[tostring(sId)] = true
                         currentActiveCount = currentActiveCount + 1
@@ -267,16 +261,9 @@ for i = 1, #seatIds do
                 table.insert(failedSeats, seatId)
             else
                 local isMine = false
-                if data.SessionId and data.SessionId ~= '' and data.UserId and data.UserId ~= '' then
-                    isMine = (sessionId ~= '' and data.SessionId == sessionId) and (userId ~= '' and data.UserId == userId)
-                elseif data.SessionId and data.SessionId ~= '' then
-                    if sessionId ~= '' and data.SessionId == sessionId then
-                        isMine = true
-                    end
-                elseif data.UserId and data.UserId ~= '' then
-                    if userId ~= '' and data.UserId == userId then
-                        isMine = true
-                    end
+                if (userId ~= '' and data.UserId and data.UserId ~= '' and data.UserId == userId) or
+                   (sessionId ~= '' and data.SessionId and data.SessionId ~= '' and data.SessionId == sessionId) then
+                    isMine = true
                 end
 
                 if isMine then
@@ -450,16 +437,9 @@ for i = 1, #seatIds do
         return cjson.encode({ success = false, code = 'SEAT_EXPIRED', failedSeat = seatId, message = 'Thời gian giữ ghế đã hết hạn.' })
     end
     local isMine = false
-    if data.SessionId and data.SessionId ~= '' and data.UserId and data.UserId ~= '' then
-        isMine = (sessionId ~= '' and data.SessionId == sessionId) and (userId ~= '' and data.UserId == userId)
-    elseif data.SessionId and data.SessionId ~= '' then
-        if sessionId ~= '' and data.SessionId == sessionId then
-            isMine = true
-        end
-    elseif data.UserId and data.UserId ~= '' then
-        if userId ~= '' and data.UserId == userId then
-            isMine = true
-        end
+    if (userId ~= '' and data.UserId and data.UserId ~= '' and data.UserId == userId) or
+       (sessionId ~= '' and data.SessionId and data.SessionId ~= '' and data.SessionId == sessionId) then
+        isMine = true
     end
 
     if not isMine then
@@ -695,16 +675,9 @@ for i = 1, #seatIds do
                 isOwner = false
             elseif token and token ~= '' and data.LockToken and data.LockToken == token then
                 isOwner = true
-            elseif data.SessionId and data.SessionId ~= '' and data.UserId and data.UserId ~= '' then
-                isOwner = (sessionId ~= '' and data.SessionId == sessionId) and (userId ~= '' and data.UserId == userId)
-            elseif data.SessionId and data.SessionId ~= '' then
-                if sessionId ~= '' and data.SessionId == sessionId then
-                    isOwner = true
-                end
-            elseif data.UserId and data.UserId ~= '' then
-                if userId ~= '' and data.UserId == userId then
-                    isOwner = true
-                end
+            elseif (userId ~= '' and data.UserId and data.UserId ~= '' and data.UserId == userId) or
+                   (sessionId ~= '' and data.SessionId and data.SessionId ~= '' and data.SessionId == sessionId) then
+                isOwner = true
             end
 
             if isOwner then
@@ -1582,18 +1555,13 @@ return cjson.encode({
                         }
 
                         bool isMine = false;
-                        if (!string.IsNullOrEmpty(lockInfo.UserId) && !string.IsNullOrEmpty(lockInfo.SessionId))
+                        if (!string.IsNullOrEmpty(userId) && !string.IsNullOrEmpty(lockInfo.UserId) && lockInfo.UserId == userId)
                         {
-                            isMine = (!string.IsNullOrEmpty(userId) && lockInfo.UserId == userId) &&
-                                     (!string.IsNullOrEmpty(sessionId) && lockInfo.SessionId == sessionId);
+                            isMine = true;
                         }
-                        else if (!string.IsNullOrEmpty(lockInfo.SessionId))
+                        else if (!string.IsNullOrEmpty(sessionId) && !string.IsNullOrEmpty(lockInfo.SessionId) && lockInfo.SessionId == sessionId)
                         {
-                            isMine = (!string.IsNullOrEmpty(sessionId) && lockInfo.SessionId == sessionId);
-                        }
-                        else if (!string.IsNullOrEmpty(lockInfo.UserId))
-                        {
-                            isMine = (!string.IsNullOrEmpty(userId) && lockInfo.UserId == userId);
+                            isMine = true;
                         }
 
                         if (!isMine)
@@ -1990,36 +1958,34 @@ return cjson.encode({
                         continue;
                     }
 
-                    bool isOwner = false;
+                    bool isOwner = force;
                     bool tokenMismatch = false;
-                    if (lockTokens.TryGetValue(seatId, out var token) && !string.IsNullOrEmpty(token))
+                    if (!force)
                     {
-                        if (string.IsNullOrEmpty(lockInfo.LockToken) || lockInfo.LockToken != token)
+                        if (lockTokens != null && lockTokens.TryGetValue(seatId, out var token) && !string.IsNullOrEmpty(token))
                         {
-                            tokenMismatch = true;
+                            if (string.IsNullOrEmpty(lockInfo.LockToken) || lockInfo.LockToken != token)
+                            {
+                                tokenMismatch = true;
+                            }
                         }
-                    }
 
-                    if (tokenMismatch)
-                    {
-                        isOwner = false;
-                    }
-                    else if (lockTokens.TryGetValue(seatId, out var validToken) && !string.IsNullOrEmpty(validToken) && lockInfo.LockToken == validToken)
-                    {
-                        isOwner = true;
-                    }
-                    else if (!string.IsNullOrEmpty(lockInfo.UserId) && !string.IsNullOrEmpty(lockInfo.SessionId))
-                    {
-                        isOwner = (!string.IsNullOrEmpty(userId) && lockInfo.UserId == userId) &&
-                                  (!string.IsNullOrEmpty(sessionId) && lockInfo.SessionId == sessionId);
-                    }
-                    else if (!string.IsNullOrEmpty(lockInfo.SessionId))
-                    {
-                        isOwner = (!string.IsNullOrEmpty(sessionId) && lockInfo.SessionId == sessionId);
-                    }
-                    else if (!string.IsNullOrEmpty(lockInfo.UserId))
-                    {
-                        isOwner = (!string.IsNullOrEmpty(userId) && lockInfo.UserId == userId);
+                        if (tokenMismatch)
+                        {
+                            isOwner = false;
+                        }
+                        else if (lockTokens != null && lockTokens.TryGetValue(seatId, out var validToken) && !string.IsNullOrEmpty(validToken) && lockInfo.LockToken == validToken)
+                        {
+                            isOwner = true;
+                        }
+                        else if (!string.IsNullOrEmpty(userId) && !string.IsNullOrEmpty(lockInfo.UserId) && lockInfo.UserId == userId)
+                        {
+                            isOwner = true;
+                        }
+                        else if (!string.IsNullOrEmpty(sessionId) && !string.IsNullOrEmpty(lockInfo.SessionId) && lockInfo.SessionId == sessionId)
+                        {
+                            isOwner = true;
+                        }
                     }
 
                     if (!isOwner)
@@ -2068,6 +2034,10 @@ return cjson.encode({
                     foreach (var seatId in notFoundSeats)
                     {
                         await RemoveSeatFromSetIndexAsync(showtimeId, seatId, cancellationToken);
+                        if (force)
+                        {
+                            unlockedSeats.Add(seatId);
+                        }
                     }
 
                     foreach (var item in toUnlock)
@@ -2284,18 +2254,13 @@ return cjson.encode({
                     }
 
                     bool isMine = false;
-                    if (!string.IsNullOrEmpty(lockInfo.UserId) && !string.IsNullOrEmpty(lockInfo.SessionId))
+                    if (!string.IsNullOrEmpty(userId) && !string.IsNullOrEmpty(lockInfo.UserId) && lockInfo.UserId == userId)
                     {
-                        isMine = (!string.IsNullOrEmpty(userId) && lockInfo.UserId == userId) &&
-                                 (!string.IsNullOrEmpty(sessionId) && lockInfo.SessionId == sessionId);
+                        isMine = true;
                     }
-                    else if (!string.IsNullOrEmpty(lockInfo.SessionId))
+                    else if (!string.IsNullOrEmpty(sessionId) && !string.IsNullOrEmpty(lockInfo.SessionId) && lockInfo.SessionId == sessionId)
                     {
-                        isMine = (!string.IsNullOrEmpty(sessionId) && lockInfo.SessionId == sessionId);
-                    }
-                    else if (!string.IsNullOrEmpty(lockInfo.UserId))
-                    {
-                        isMine = (!string.IsNullOrEmpty(userId) && lockInfo.UserId == userId);
+                        isMine = true;
                     }
 
                     if (!isMine)
@@ -3158,20 +3123,14 @@ return cjson.encode({
             }
 
             // 2. UserId and SessionId validation
-            if (!string.IsNullOrEmpty(lockInfo.UserId) && !string.IsNullOrEmpty(lockInfo.SessionId))
+            if (!string.IsNullOrEmpty(userId) && !string.IsNullOrEmpty(lockInfo.UserId) && lockInfo.UserId == userId)
             {
-                return (!string.IsNullOrEmpty(userId) && lockInfo.UserId == userId) &&
-                       (!string.IsNullOrEmpty(sessionId) && lockInfo.SessionId == sessionId);
+                return true;
             }
 
-            if (!string.IsNullOrEmpty(lockInfo.SessionId))
+            if (!string.IsNullOrEmpty(sessionId) && !string.IsNullOrEmpty(lockInfo.SessionId) && lockInfo.SessionId == sessionId)
             {
-                return !string.IsNullOrEmpty(sessionId) && lockInfo.SessionId == sessionId;
-            }
-
-            if (!string.IsNullOrEmpty(lockInfo.UserId))
-            {
-                return !string.IsNullOrEmpty(userId) && lockInfo.UserId == userId;
+                return true;
             }
 
             return false;
@@ -3215,18 +3174,13 @@ return cjson.encode({
                 }
 
                 bool isOwner = false;
-                if (!string.IsNullOrEmpty(lockInfo.UserId) && !string.IsNullOrEmpty(lockInfo.SessionId))
+                if (!string.IsNullOrEmpty(userId) && !string.IsNullOrEmpty(lockInfo.UserId) && lockInfo.UserId == userId)
                 {
-                    isOwner = (!string.IsNullOrEmpty(userId) && lockInfo.UserId == userId) &&
-                             (!string.IsNullOrEmpty(sessionId) && lockInfo.SessionId == sessionId);
+                    isOwner = true;
                 }
-                else if (!string.IsNullOrEmpty(lockInfo.SessionId))
+                else if (!string.IsNullOrEmpty(sessionId) && !string.IsNullOrEmpty(lockInfo.SessionId) && lockInfo.SessionId == sessionId)
                 {
-                    isOwner = (!string.IsNullOrEmpty(sessionId) && lockInfo.SessionId == sessionId);
-                }
-                else if (!string.IsNullOrEmpty(lockInfo.UserId))
-                {
-                    isOwner = (!string.IsNullOrEmpty(userId) && lockInfo.UserId == userId);
+                    isOwner = true;
                 }
 
                 if (!isOwner)

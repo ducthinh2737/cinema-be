@@ -653,9 +653,9 @@ namespace CinemaBooking.API.Services.Implementations
         /// <summary>
         /// Cancels a booking, releases database holds, and releases cache locks.
         /// </summary>
-        public async Task<ApiResponse<bool>> CancelBookingAsync(int bookingId, int? requestingUserId = null, CancellationToken cancellationToken = default)
+        public async Task<ApiResponse<bool>> CancelBookingAsync(int bookingId, int? requestingUserId = null, string? reason = null, CancellationToken cancellationToken = default)
         {
-            _logger.LogInformation("Cancelling Booking ID: {BookingId} requested by User: {UserId}", bookingId, requestingUserId);
+            _logger.LogInformation("Cancelling Booking ID: {BookingId} requested by User: {UserId}, Reason: {Reason}", bookingId, requestingUserId, reason ?? "None");
             _context.ChangeTracker.Clear();
             using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
             bool isCommitted = false;
@@ -703,22 +703,49 @@ namespace CinemaBooking.API.Services.Implementations
                     return ApiResponse.Fail<bool>("Đơn hàng đã có giao dịch thanh toán thành công, không thể tự hủy.", "ALREADY_PAID");
                 }
 
-                booking.BookingStatus = BookingStatus.Cancelled.ToString();
-                _context.Bookings.Update(booking);
+                var now = DateTime.UtcNow;
+                bool isTimeout = string.Equals(reason, "TIMEOUT", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(reason, "EXPIRED", StringComparison.OrdinalIgnoreCase) ||
+                                 (booking.ExpiresAt.HasValue && booking.ExpiresAt.Value <= now.AddSeconds(5));
 
-                // Refund points redeemed for this booking if any, and cancel pending earn transactions
-                var loyaltyService = _serviceProvider.GetRequiredService<ILoyaltyService>();
-                await loyaltyService.RefundRedeemedPointsAsync(booking.BookingId, cancellationToken);
-
-                // Cancel payments as well
-                foreach (var payment in payments)
+                if (isTimeout)
                 {
-                    payment.PaymentStatus = PaymentStatus.Cancelled.ToString();
-                    _context.Payments.Update(payment);
-                }
+                    booking.BookingStatus = BookingStatus.Expired.ToString();
+                    _context.Bookings.Update(booking);
 
-                // Record cancellation in SeatHoldPolicyService
-                await _seatHoldPolicyService.RecordHoldCancelledAsync(bookingId, cancellationToken);
+                    // Refund points redeemed for this booking if any, and cancel pending earn transactions
+                    var loyaltyService = _serviceProvider.GetRequiredService<ILoyaltyService>();
+                    await loyaltyService.RefundRedeemedPointsAsync(booking.BookingId, cancellationToken);
+
+                    // Cancel payments as well
+                    foreach (var payment in payments)
+                    {
+                        payment.PaymentStatus = PaymentStatus.Cancelled.ToString();
+                        _context.Payments.Update(payment);
+                    }
+
+                    // Record expired hold in SeatHoldPolicyService
+                    await _seatHoldPolicyService.RecordHoldExpiredAsync(bookingId, cancellationToken);
+                }
+                else
+                {
+                    booking.BookingStatus = BookingStatus.Cancelled.ToString();
+                    _context.Bookings.Update(booking);
+
+                    // Refund points redeemed for this booking if any, and cancel pending earn transactions
+                    var loyaltyService = _serviceProvider.GetRequiredService<ILoyaltyService>();
+                    await loyaltyService.RefundRedeemedPointsAsync(booking.BookingId, cancellationToken);
+
+                    // Cancel payments as well
+                    foreach (var payment in payments)
+                    {
+                        payment.PaymentStatus = PaymentStatus.Cancelled.ToString();
+                        _context.Payments.Update(payment);
+                    }
+
+                    // Record cancellation in SeatHoldPolicyService
+                    await _seatHoldPolicyService.RecordHoldCancelledAsync(bookingId, cancellationToken);
+                }
 
                 await _context.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
@@ -733,6 +760,20 @@ namespace CinemaBooking.API.Services.Implementations
                     {
                         _logger.LogWarning("CancelBooking: Seat lock release returned partial or mismatch for Booking ID {BookingId}. Failed seats: [{Failed}]",
                             booking.BookingId, string.Join(",", unlockResult.FailedSeats));
+                    }
+
+                    // If hold expired/timeout, lock seats in cooldown (quarantine) for SameSeatCooldownMinutes so they display as locked
+                    var cooldownMinutes = _configuration.GetValue<int>("SeatHoldPolicy:SameSeatCooldownMinutes", 5);
+                    if (isTimeout && cooldownMinutes > 0)
+                    {
+                        await _seatLockService.LockMultipleSeatsAsync(
+                            booking.ShowtimeId,
+                            seatIds,
+                            booking.UserId.ToString(),
+                            "cooldown",
+                            minutes: cooldownMinutes,
+                            cancellationToken
+                        );
                     }
                 }
                 catch (Exception unlockEx)
@@ -951,6 +992,20 @@ namespace CinemaBooking.API.Services.Implementations
                             _logger.LogWarning("ReleaseExpiredBookings: Seat lock release returned partial or mismatch for expired Booking ID {BookingId}. Failed seats: [{Failed}]",
                                 booking.BookingId, string.Join(",", unlockResult.FailedSeats));
                         }
+
+                        // Hold seats in cooldown (quarantine) so they continue to display as locked on the seat map
+                        var cooldownMinutes = _configuration.GetValue<int>("SeatHoldPolicy:SameSeatCooldownMinutes", 5);
+                        if (cooldownMinutes > 0)
+                        {
+                            await _seatLockService.LockMultipleSeatsAsync(
+                                booking.ShowtimeId,
+                                seatIds,
+                                booking.UserId.ToString(),
+                                "cooldown",
+                                minutes: cooldownMinutes,
+                                cancellationToken
+                            );
+                        }
                     }
                     catch (Exception unlockEx)
                     {
@@ -966,11 +1021,114 @@ namespace CinemaBooking.API.Services.Implementations
         }
 
         /// <summary>
-        /// Wrapper mapping for old background service calls.
+        /// Wrapper mapping for background service calls.
         /// </summary>
         public async Task ExpirePendingBookingsAsync(CancellationToken cancellationToken = default)
         {
             await ReleaseExpiredBookingsAsync(cancellationToken);
+            await ReleaseExpiredCooldownSeatsAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// Sweeps and releases seats whose cooldown (quarantine) period has expired,
+        /// broadcasting SeatsReleased via SignalR so frontend maps update to Available in real-time.
+        /// </summary>
+        public async Task ReleaseExpiredCooldownSeatsAsync(CancellationToken cancellationToken = default)
+        {
+            var cooldownMinutes = _configuration.GetValue<int>("SeatHoldPolicy:SameSeatCooldownMinutes", 5);
+            if (cooldownMinutes <= 0) return;
+
+            var now = DateTime.UtcNow;
+            var cooldownThreshold = now.AddMinutes(-cooldownMinutes);
+
+            var finishedCooldownAttempts = await _context.SeatHoldAttempts
+                .Where(a => a.Status == "Expired" &&
+                            a.ReleaseReason != "CooldownReleased" &&
+                            a.ReleasedAt != null &&
+                            a.ReleasedAt <= cooldownThreshold)
+                .ToListAsync(cancellationToken);
+
+            if (!finishedCooldownAttempts.Any()) return;
+
+            _logger.LogInformation("Found {Count} seat hold attempts that finished their {Minutes}-minute cooldown. Releasing seats...", 
+                finishedCooldownAttempts.Count, cooldownMinutes);
+
+            foreach (var attempt in finishedCooldownAttempts)
+            {
+                var seatIds = ParseSeatIds(attempt.SeatIds);
+                if (seatIds.Any())
+                {
+                    try
+                    {
+                        await _seatLockService.UnlockMultipleSeatsAsync(
+                            attempt.ShowtimeId,
+                            seatIds,
+                            attempt.UserId.ToString(),
+                            "cooldown",
+                            force: true,
+                            lockTokens: null,
+                            cancellationToken
+                        );
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Failed to unlock cooldown seats in cache for attempt {AttemptId} on Showtime {ShowtimeId}", 
+                            attempt.Id, attempt.ShowtimeId);
+                    }
+
+                    try
+                    {
+                        var groupName = $"Showtime_{attempt.ShowtimeId}";
+                        var groupNameHyphen = $"showtime-{attempt.ShowtimeId}";
+                        long releaseVersion = DateTime.UtcNow.Ticks;
+
+                        await _hubContext.Clients.Group(groupName).SendAsync("SeatsReleased", new
+                        {
+                            showtimeId = attempt.ShowtimeId,
+                            seatIds = seatIds,
+                            userId = attempt.UserId.ToString(),
+                            sessionId = "cooldown",
+                            reason = "cooldown_expired",
+                            lockVersion = releaseVersion
+                        }, cancellationToken);
+
+                        await _hubContext.Clients.Group(groupNameHyphen).SendAsync("SeatsReleased", new
+                        {
+                            showtimeId = attempt.ShowtimeId,
+                            seatIds = seatIds,
+                            userId = attempt.UserId.ToString(),
+                            sessionId = "cooldown",
+                            reason = "cooldown_expired",
+                            lockVersion = releaseVersion
+                        }, cancellationToken);
+
+                        foreach (var sid in seatIds)
+                        {
+                            await _hubContext.Clients.Group(groupName).SendAsync("SeatReleased", attempt.ShowtimeId, sid);
+                            await _hubContext.Clients.Group(groupNameHyphen).SendAsync("SeatReleased", attempt.ShowtimeId, sid);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Failed to broadcast cooldown release via SignalR for showtime {ShowtimeId}", attempt.ShowtimeId);
+                    }
+                }
+
+                attempt.ReleaseReason = "CooldownReleased";
+                _context.SeatHoldAttempts.Update(attempt);
+            }
+
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+
+        private static List<int> ParseSeatIds(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return new List<int>();
+            return raw.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+                      .Select(s => int.TryParse(s.Trim(), out var id) ? id : (int?)null)
+                      .Where(id => id.HasValue)
+                      .Select(id => id!.Value)
+                      .ToList();
         }
 
         #endregion
@@ -1273,11 +1431,24 @@ namespace CinemaBooking.API.Services.Implementations
                         await _context.SaveChangesAsync(cancellationToken);
                         await transaction.CommitAsync(cancellationToken);
 
-                        // Release seats and notify clients
+                        // Release seats and transition to cooldown
                         try
                         {
                             var expiredSeatIds = booking.BookingSeats.Select(bs => bs.SeatId).ToList();
                             await _seatLockService.UnlockBookingSeatsAsync(booking.BookingId, booking.ShowtimeId, expiredSeatIds, cancellationToken);
+
+                            var cooldownMinutes = _configuration.GetValue<int>("SeatHoldPolicy:SameSeatCooldownMinutes", 5);
+                            if (cooldownMinutes > 0)
+                            {
+                                await _seatLockService.LockMultipleSeatsAsync(
+                                    booking.ShowtimeId,
+                                    expiredSeatIds,
+                                    booking.UserId.ToString(),
+                                    "cooldown",
+                                    minutes: cooldownMinutes,
+                                    cancellationToken
+                                );
+                            }
                         }
                         catch { }
 

@@ -349,8 +349,16 @@ namespace CinemaBooking.API.Services.Implementations
 
             if (attempt != null && attempt.Status == "Active")
             {
+                var now = DateTime.UtcNow;
+                // If attempt already expired or is within 5 seconds of expiration, record as expired instead of cancelled
+                if (attempt.ExpiresAt <= now.AddSeconds(5))
+                {
+                    await RecordHoldExpiredAsync(bookingId, cancellationToken);
+                    return;
+                }
+
                 attempt.Status = "Cancelled";
-                attempt.ReleasedAt = DateTime.UtcNow;
+                attempt.ReleasedAt = now;
                 attempt.ReleaseReason = "Customer cancelled booking";
                 _context.SeatHoldAttempts.Update(attempt);
                 await _context.SaveChangesAsync(cancellationToken);
@@ -372,7 +380,7 @@ namespace CinemaBooking.API.Services.Implementations
                 return new SeatHoldRestrictionResult { IsRestricted = false };
             }
 
-            if (restriction.RestrictedUntil <= now)
+            if (restriction.RestrictedUntil <= now.AddMilliseconds(500))
             {
                 restriction.Status = "Expired";
                 restriction.UpdatedAt = now;
@@ -381,6 +389,13 @@ namespace CinemaBooking.API.Services.Implementations
             }
 
             var remainingSeconds = (int)Math.Max(0, Math.Ceiling((restriction.RestrictedUntil - now).TotalSeconds));
+            if (remainingSeconds <= 0)
+            {
+                restriction.Status = "Expired";
+                restriction.UpdatedAt = now;
+                await _context.SaveChangesAsync(cancellationToken);
+                return new SeatHoldRestrictionResult { IsRestricted = false };
+            }
             return new SeatHoldRestrictionResult
             {
                 IsRestricted = true,

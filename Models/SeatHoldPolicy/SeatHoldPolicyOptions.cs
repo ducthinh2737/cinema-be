@@ -39,7 +39,7 @@ namespace CinemaBooking.API.Models.SeatHoldPolicy
         /// Sliding tracking window in minutes to evaluate expired holds.
         /// </summary>
         [Range(5, 1440, ErrorMessage = "TrackingWindowMinutes must be between 5 and 1440 minutes.")]
-        public int TrackingWindowMinutes { get; set; } = 30;
+        public int TrackingWindowMinutes { get; set; } = 60;
 
         /// <summary>
         /// Temporary restriction duration in minutes when threshold is breached.

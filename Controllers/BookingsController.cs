@@ -116,7 +116,7 @@ namespace CinemaBooking.API.Controllers
         {
             var userId = GetUserId();
             var isAdminOrStaff = User.IsInRole("Admin") || User.IsInRole("Staff");
-            var result = await _bookingService.CancelBookingAsync(cancelDto.BookingId, isAdminOrStaff ? null : userId);
+            var result = await _bookingService.CancelBookingAsync(cancelDto.BookingId, isAdminOrStaff ? null : userId, cancelDto.Reason);
             if (!result.IsSuccess)
             {
                 return BadRequest(result);

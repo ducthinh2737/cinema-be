@@ -11,6 +11,7 @@ using CinemaBooking.API.Models.Logs;
 using CinemaBooking.API.Models.News;
 using CinemaBooking.API.Models.Combos;
 using CinemaBooking.API.Models.Staff;
+using CinemaBooking.API.Models.AIChat;
 
 namespace CinemaBooking.API.Data
 {
@@ -73,6 +74,10 @@ namespace CinemaBooking.API.Data
         public DbSet<GroupBookingPayment> GroupBookingPayments { get; set; } = null!;
         public DbSet<GroupBookingLog> GroupBookingLogs { get; set; } = null!;
         public DbSet<StaffShift> StaffShifts { get; set; } = null!;
+        public DbSet<AIChatSession> AIChatSessions { get; set; } = null!;
+        public DbSet<AIChatMessage> AIChatMessages { get; set; } = null!;
+        public DbSet<AIChatToolLog> AIChatToolLogs { get; set; } = null!;
+        public DbSet<AIKnowledgeArticle> AIKnowledgeArticles { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

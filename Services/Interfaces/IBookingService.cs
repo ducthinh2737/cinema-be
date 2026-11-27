@@ -18,11 +18,12 @@ namespace CinemaBooking.API.Services.Interfaces
         Task<ApiResponse<BookingResponseDto>> CreateBookingAsync(int userId, BookingCreateDto createDto, CancellationToken cancellationToken = default);
         Task<ApiResponse<BookingResponseDto>> ConfirmBookingAsync(BookingConfirmDto confirmDto, int? requestingUserId = null, bool isAdminOrStaff = false, CancellationToken cancellationToken = default);
         Task<ApiResponse<BookingResponseDto>> ConfirmPaymentAsync(int bookingId, string paymentMethod, int? requestingUserId = null, bool isAdminOrStaff = false, CancellationToken cancellationToken = default);
-        Task<ApiResponse<bool>> CancelBookingAsync(int bookingId, int? requestingUserId = null, CancellationToken cancellationToken = default);
+        Task<ApiResponse<bool>> CancelBookingAsync(int bookingId, int? requestingUserId = null, string? reason = null, CancellationToken cancellationToken = default);
         Task<ApiResponse<bool>> RevertBookingToHoldAsync(int bookingId, string? sessionId, int? requestingUserId = null, CancellationToken cancellationToken = default);
         Task<ApiResponse<BookingResponseDto>> CheckInBookingAsync(int id, CancellationToken cancellationToken = default);
         Task ExpirePendingBookingsAsync(CancellationToken cancellationToken = default);
         Task ReleaseExpiredBookingsAsync(CancellationToken cancellationToken = default);
+        Task ReleaseExpiredCooldownSeatsAsync(CancellationToken cancellationToken = default);
         Task<ApiResponse<bool>> ValidateSeatsAsync(int showtimeId, List<int> seatIds, string userId, CancellationToken cancellationToken = default);
         Task<ApiResponse<decimal>> CalculateTotalAmountAsync(int showtimeId, List<int> seatIds, string? promoCode, CancellationToken cancellationToken = default);
         Task<ApiResponse<string>> GenerateBookingCodeAsync(CancellationToken cancellationToken = default);

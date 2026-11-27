@@ -79,6 +79,7 @@ namespace CinemaBooking.API.DTOs.Bookings
     public class BookingCancelDto
     {
         public int BookingId { get; set; }
+        public string? Reason { get; set; }
     }
 
     public class BookingApplyDiscountDto

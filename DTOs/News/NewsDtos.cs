@@ -32,8 +32,8 @@ namespace CinemaBooking.API.DTOs.News
         public string? Content { get; set; }
         public string? Image { get; set; }
         public string Category { get; set; } = "news";
-        public string CategoryLabel { get; set; } = "Tin điện ảnh";
-        public string Slug { get; set; } = null!;
+        public string? CategoryLabel { get; set; } = "Tin điện ảnh";
+        public string? Slug { get; set; }
         public bool Trending { get; set; }
         public string? Tag { get; set; }
         public string? EventDate { get; set; }
@@ -47,8 +47,8 @@ namespace CinemaBooking.API.DTOs.News
         public string? Content { get; set; }
         public string? Image { get; set; }
         public string Category { get; set; } = "news";
-        public string CategoryLabel { get; set; } = "Tin điện ảnh";
-        public string Slug { get; set; } = null!;
+        public string? CategoryLabel { get; set; } = "Tin điện ảnh";
+        public string? Slug { get; set; }
         public bool Trending { get; set; }
         public string? Tag { get; set; }
         public string? EventDate { get; set; }

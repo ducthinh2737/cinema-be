@@ -125,6 +125,12 @@ namespace CinemaBooking.API.Data.Seeders
                         BEGIN
                             INSERT INTO [Roles] ([RoleName]) VALUES ('Staff');
                         END
+
+                        IF EXISTS (SELECT * FROM sysobjects WHERE name='AIChatSessions' AND xtype='U')
+                        BEGIN
+                            IF NOT EXISTS (SELECT * FROM sys.columns WHERE object_id = OBJECT_ID('AIChatSessions') AND name = 'StateJson')
+                                ALTER TABLE AIChatSessions ADD StateJson NVARCHAR(MAX) NULL;
+                        END
                     ");
                 }
                 catch
@@ -197,8 +203,7 @@ namespace CinemaBooking.API.Data.Seeders
                 var formatsToSeed = new[]
                 {
                     new MovieFormat { FormatName = "2D", Description = "Định dạng phim truyền thống phẳng tiêu chuẩn" },
-                    new MovieFormat { FormatName = "3D", Description = "Định dạng phim nổi 3D kèm kính phân cực" },
-                    new MovieFormat { FormatName = "IMAX", Description = "Định dạng màn hình cực đại âm thanh sống động" },
+                    new MovieFormat { FormatName = "3D", Description = "Định dạng phim nổi 3D kèm kính phân cực" }
                 };
                 bool anyFormatAdded = false;
                 foreach (var fmt in formatsToSeed)
@@ -401,7 +406,7 @@ namespace CinemaBooking.API.Data.Seeders
                 var standardPrice = context.Prices.IgnoreQueryFilters().First(p => p.TicketType == "2D");
                 var format2D = context.MovieFormats.IgnoreQueryFilters().First(f => f.FormatName == "2D");
                 var format3D = context.MovieFormats.IgnoreQueryFilters().First(f => f.FormatName == "3D");
-                var formatIMAX = context.MovieFormats.IgnoreQueryFilters().First(f => f.FormatName == "IMAX");
+                var formatIMAX = context.MovieFormats.IgnoreQueryFilters().FirstOrDefault(f => f.FormatName == "IMAX");
 
                 // Seed Movies
                 if (!context.Movies.IgnoreQueryFilters().Any())
@@ -445,9 +450,11 @@ namespace CinemaBooking.API.Data.Seeders
 
                     var format2DId = format2D.MovieFormatId;
                     var format3DId = format3D.MovieFormatId;
-                    var formatIMAXId = formatIMAX.MovieFormatId;
 
-                    context.Database.ExecuteSqlRaw($"INSERT INTO MovieMovieFormats (MovieId, MovieFormatId) VALUES ({movie1.Id}, {formatIMAXId})");
+                    if (formatIMAX != null)
+                    {
+                        context.Database.ExecuteSqlRaw($"INSERT INTO MovieMovieFormats (MovieId, MovieFormatId) VALUES ({movie1.Id}, {formatIMAX.MovieFormatId})");
+                    }
                     context.Database.ExecuteSqlRaw($"INSERT INTO MovieMovieFormats (MovieId, MovieFormatId) VALUES ({movie1.Id}, {format2DId})");
                     context.Database.ExecuteSqlRaw($"INSERT INTO MovieMovieFormats (MovieId, MovieFormatId) VALUES ({movie2.Id}, {format2DId})");
                 }

@@ -167,6 +167,39 @@ namespace CinemaBooking.API.Controllers
 
                 var lockedSeatIds = await _seatLockService.GetLockedSeatsAsync(id);
 
+                var seatHoldOptions = HttpContext.RequestServices.GetService(typeof(Microsoft.Extensions.Options.IOptions<CinemaBooking.API.Models.SeatHoldPolicy.SeatHoldPolicyOptions>)) 
+                    as Microsoft.Extensions.Options.IOptions<CinemaBooking.API.Models.SeatHoldPolicy.SeatHoldPolicyOptions>;
+                var cooldownMinutes = seatHoldOptions?.Value?.SameSeatCooldownMinutes ?? 5;
+
+                var cooldownSeatDict = new Dictionary<int, SeatHoldAttempt>();
+                if (cooldownMinutes > 0)
+                {
+                    var cooldownThreshold = now.AddMinutes(-cooldownMinutes);
+                    var activeCooldownAttempts = await _context.SeatHoldAttempts
+                        .AsNoTracking()
+                        .Where(a => a.ShowtimeId == id &&
+                                    a.Status == "Expired" &&
+                                    a.ReleaseReason != "CooldownReleased" &&
+                                    a.ReleasedAt != null &&
+                                    a.ReleasedAt > cooldownThreshold)
+                        .ToListAsync();
+
+                    foreach (var attempt in activeCooldownAttempts)
+                    {
+                        var sIds = attempt.SeatIds.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+                                                  .Select(s => int.TryParse(s.Trim(), out var sid) ? sid : (int?)null)
+                                                  .Where(sid => sid.HasValue)
+                                                  .Select(sid => sid!.Value);
+                        foreach (var sid in sIds)
+                        {
+                            if (!cooldownSeatDict.ContainsKey(sid))
+                            {
+                                cooldownSeatDict[sid] = attempt;
+                            }
+                        }
+                    }
+                }
+
                 var pricingService = HttpContext.RequestServices.GetService(typeof(IPricingService)) as IPricingService;
 
                 // Cache giá tính cho các loại ghế trống để tối ưu hiệu năng
@@ -191,7 +224,7 @@ namespace CinemaBooking.API.Controllers
                     {
                         status = "Locked";
                     }
-                    else if (lockedSeatIds.Contains(seat.SeatId))
+                    else if (lockedSeatIds.Contains(seat.SeatId) || cooldownSeatDict.ContainsKey(seat.SeatId))
                     {
                         status = "Locked";
                     }
@@ -216,6 +249,13 @@ namespace CinemaBooking.API.Controllers
                             lockedBySession = $"booking:{pendingSeatRecord.BookingId}";
                             lockVersion = pendingSeatRecord.Booking.CreatedAt.Ticks;
                             seatExpiresAt = pendingSeatRecord.Booking.ExpiresAt;
+                        }
+                        else if (cooldownSeatDict.TryGetValue(seat.SeatId, out var cooldownAttempt))
+                        {
+                            lockedBy = cooldownAttempt.UserId.ToString();
+                            lockedBySession = "cooldown";
+                            lockVersion = cooldownAttempt.ReleasedAt?.Ticks ?? DateTime.UtcNow.Ticks;
+                            seatExpiresAt = cooldownAttempt.ReleasedAt?.AddMinutes(cooldownMinutes);
                         }
                     }
 

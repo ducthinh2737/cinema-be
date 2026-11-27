@@ -27,22 +27,47 @@ namespace CinemaBooking.API
             builder.Services.AddDbContext<CinemaDbContext>(options =>
                 options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-            // Add CORS
+            // Add CORS from environment configuration
+            var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+
             builder.Services.AddCors(options =>
             {
                 options.AddPolicy("AllowReactApp", policy =>
                 {
-                    policy.SetIsOriginAllowed(origin =>
+                    if (builder.Environment.IsDevelopment())
                     {
-                        if (Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+                        // In Development: allow configured origins, or any localhost / 127.0.0.1
+                        policy.SetIsOriginAllowed(origin =>
                         {
-                            return uri.Host == "localhost" || uri.Host == "127.0.0.1";
+                            if (allowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
+                            {
+                                return true;
+                            }
+                            if (Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+                            {
+                                return uri.Host == "localhost" || uri.Host == "127.0.0.1";
+                            }
+                            return false;
+                        })
+                        .AllowAnyHeader()
+                        .AllowAnyMethod()
+                        .AllowCredentials();
+                    }
+                    else
+                    {
+                        // In Production: strictly allow only declared origins
+                        if (allowedOrigins.Length > 0)
+                        {
+                            policy.WithOrigins(allowedOrigins)
+                                .AllowAnyHeader()
+                                .AllowAnyMethod()
+                                .AllowCredentials();
                         }
-                        return false;
-                    })
-                    .AllowAnyHeader()
-                    .AllowAnyMethod()
-                    .AllowCredentials();
+                        else
+                        {
+                            policy.SetIsOriginAllowed(_ => false);
+                        }
+                    }
                 });
             });
 
@@ -92,11 +117,19 @@ namespace CinemaBooking.API
                 .ValidateDataAnnotations();
             builder.Services.AddScoped<ISeatHoldPolicyService, SeatHoldPolicyService>();
 
- 
+            // Add AI Chatbot Services
+            builder.Services.AddHttpClient("OpenAIClient");
+            builder.Services.Configure<CinemaBooking.API.Services.AI.AIServiceOptions>(
+                builder.Configuration.GetSection(CinemaBooking.API.Services.AI.AIServiceOptions.SectionName));
+            builder.Services.AddScoped<CinemaBooking.API.Services.AI.IAIProvider, CinemaBooking.API.Services.AI.OpenAIProvider>();
+            builder.Services.AddScoped<CinemaBooking.API.Services.AI.IAIToolExecutor, CinemaBooking.API.Services.AI.AIToolExecutor>();
+            builder.Services.AddScoped<CinemaBooking.API.Services.AI.IAIKnowledgeService, CinemaBooking.API.Services.AI.AIKnowledgeService>();
+            builder.Services.AddScoped<CinemaBooking.API.Services.AI.IAIChatService, CinemaBooking.API.Services.AI.AIChatService>();
+
             // Add Distributed Caching
             builder.Services.AddDistributedMemoryCache();
             builder.Services.AddMemoryCache();
- 
+
             // Add Background Services
             builder.Services.AddHostedService<BookingExpirationService>();
             builder.Services.AddHostedService<CinemaBooking.API.Infrastructure.Outbox.OutboxProcessor>();
@@ -164,6 +197,18 @@ namespace CinemaBooking.API
             builder.Services.AddRateLimiter(options =>
             {
                 options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+                options.OnRejected = async (context, token) =>
+                {
+                    context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                    context.HttpContext.Response.ContentType = "application/json";
+                    await context.HttpContext.Response.WriteAsync(
+                        System.Text.Json.JsonSerializer.Serialize(new
+                        {
+                            success = false,
+                            message = "Bạn đã gửi quá nhiều yêu cầu trong thời gian ngắn. Vui lòng thử lại sau 1 phút."
+                        }), token);
+                };
+
                 options.AddFixedWindowLimiter("fixed", opt =>
                 {
                     opt.PermitLimit = 100;
@@ -171,6 +216,7 @@ namespace CinemaBooking.API
                     opt.QueueLimit = 10;
                     opt.QueueProcessingOrder = System.Threading.RateLimiting.QueueProcessingOrder.OldestFirst;
                 });
+
                 options.AddPolicy("BookingCreatePolicy", httpContext =>
                 {
                     var userId = httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
@@ -185,6 +231,29 @@ namespace CinemaBooking.API
                         _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
                         {
                             PermitLimit = 15,
+                            Window = TimeSpan.FromMinutes(1),
+                            QueueLimit = 0
+                        });
+                });
+
+                // AIChatPolicy: 10 messages/minute per user or IP. No queuing (QueueLimit = 0), returns 429.
+                options.AddPolicy("AIChatPolicy", httpContext =>
+                {
+                    var userId = (httpContext.User?.Identity?.IsAuthenticated == true)
+                        ? (httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                           ?? httpContext.User.FindFirst("id")?.Value
+                           ?? httpContext.User.FindFirst("UserId")?.Value)
+                        : null;
+
+                    var partitionKey = !string.IsNullOrEmpty(userId)
+                        ? $"aichat_user_{userId}"
+                        : $"aichat_ip_{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+
+                    return System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+                        partitionKey,
+                        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = 10,
                             Window = TimeSpan.FromMinutes(1),
                             QueueLimit = 0
                         });
@@ -214,10 +283,10 @@ namespace CinemaBooking.API
                             {
                                 Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme,
                                 Id = "Bearer"
-                              }
-                         },
-                         new string[] {}
-                     }
+                            }
+                        },
+                        new string[] {}
+                    }
                 });
             });
 
@@ -231,6 +300,9 @@ namespace CinemaBooking.API
                 {
                     var context = services.GetRequiredService<CinemaDbContext>();
                     CinemaBooking.API.Data.Seeders.CinemaDbInitializer.Initialize(context);
+
+                    var knowledgeService = services.GetRequiredService<CinemaBooking.API.Services.AI.IAIKnowledgeService>();
+                    knowledgeService.SeedDefaultArticlesAsync().GetAwaiter().GetResult();
                 }
                 catch (Exception ex)
                 {
@@ -244,7 +316,6 @@ namespace CinemaBooking.API
             app.UseMiddleware<RequestLoggingMiddleware>();
             app.UseMiddleware<SecurityHeadersMiddleware>();
             app.UseResponseCompression();
-            app.UseRateLimiter();
 
             // Configure the HTTP request pipeline.
             if (app.Environment.IsDevelopment())
@@ -266,6 +337,9 @@ namespace CinemaBooking.API
             app.UseAuthentication();
             app.UseMiddleware<JwtMiddleware>();
             app.UseAuthorization();
+
+            // RateLimiter must be placed after Routing, CORS, Authentication and Authorization
+            app.UseRateLimiter();
 
             app.MapControllers();
             app.MapHub<SeatHub>("/hub/seat");
